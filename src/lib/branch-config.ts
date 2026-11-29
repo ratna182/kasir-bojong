@@ -8,7 +8,7 @@ export const DEFAULT_BRANCH_NAME =
   stripPusat(process.env.NEXT_PUBLIC_BRANCH_NAME) || 'Pinang Ranti'
 
 export const DEFAULT_BRANCH_KODE =
-  process.env.NEXT_PUBLIC_BRANCH_KODE?.trim() || 'BJK-1'
+  process.env.NEXT_PUBLIC_BRANCH_KODE?.trim() || 'PINANG-1'
 
 export const CONTACT_WA = process.env.NEXT_PUBLIC_CONTACT_WA?.trim() || '0852-8000-4508'
 

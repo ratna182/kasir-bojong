@@ -3,6 +3,8 @@ import { neonConfig } from '@neondatabase/serverless'
 import { PrismaNeon } from '@prisma/adapter-neon'
 import ws from 'ws'
 
+const DB_SCHEMA = 'pinang_ranti'
+
 function getPrismaClient(): PrismaClient {
   const connectionString = process.env.DATABASE_URL
   if (!connectionString) {
@@ -18,7 +20,7 @@ function getPrismaClient(): PrismaClient {
   // Gunakan HTTP fetch untuk query tunggal agar tidak menggantung di Cloudflare Workers
   neonConfig.poolQueryViaFetch = true
 
-  const adapter = new PrismaNeon({ connectionString })
+  const adapter = new PrismaNeon({ connectionString }, { schema: DB_SCHEMA })
 
   return new PrismaClient({
     adapter,
