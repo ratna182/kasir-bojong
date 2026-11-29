@@ -464,13 +464,15 @@ public class MainActivity extends BridgeActivity {
         Long previousAt = recentJobTimes.get(id);
         if (previous != null && previousAt != null && System.currentTimeMillis() - previousAt < 60000) return previous;
         if (processingJobs.putIfAbsent(id, true) != null) return result(false, "unknown", "Job sedang diproses", 0);
+        java.util.concurrent.Future<String> job = printExecutor.submit(() -> printOnce(id, base64Data));
         try {
-            String response = printExecutor.submit(() -> printOnce(id, base64Data)).get(60, TimeUnit.SECONDS);
+            String response = job.get(60, TimeUnit.SECONDS);
             if (response.contains("\"status\":\"printed\"")) {
                 recentJobs.put(id, response); recentJobTimes.put(id, System.currentTimeMillis());
             }
             return response;
         } catch (Exception error) {
+            job.cancel(true);
             Log.e(TAG, "job failed: " + id, error);
             return result(false, "unknown", "Printer tidak memberi hasil", 1);
         } finally {

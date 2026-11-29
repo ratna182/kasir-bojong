@@ -225,4 +225,12 @@ describe('encodeLaporan', () => {
     expect(lines.some((line) => line.includes('Shift 1 tutup'))).toBe(true)
     expect(lines.some((line) => line.includes('DAFTAR TRANSAKSI'))).toBe(true)
   })
+
+  it('prints the warung address even when the branch name is present', async () => {
+    const lines = receiptLines(
+      await encodeLaporan(DATA, 'Kasir', 'Jl. Pesisir No. 1', '80mm'),
+    )
+
+    expect(lines.some((line) => line.includes('Jl. Pesisir No. 1'))).toBe(true)
+  })
 })

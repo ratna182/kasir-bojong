@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { FileSpreadsheet, FileText, Printer, Lock, Unlock, AlertTriangle } from 'lucide-react'
 import PrinterSetup from '@/components/PrinterSetup'
 import PrinterStatusBadge from '@/components/PrinterStatus'
@@ -9,6 +9,7 @@ import { loadPrinterConfig } from '@/lib/printer/storage'
 import { encodeLaporan } from '@/lib/printer/laporan-encoder'
 import { BRAND_NAME, SOCIAL_LINES, formatBranchLine, stripPusat } from '@/lib/branch-config'
 import { formatWibDateTime, formatWibShiftRange, formatWibTime } from '@/lib/time'
+import { createRequestSequence } from '@/lib/request-sequence'
 import { resolveLaporanSummary } from '@/lib/laporan-summary'
 import { isKategoriMinuman } from '@/lib/kategori'
 
@@ -116,6 +117,8 @@ export default function LaporanClient({ warungId, warungNama, warungs, role, ini
   const [printing, setPrinting] = useState(false)
   const [printerWidth, setPrinterWidth] = useState<'58mm' | '80mm'>('80mm')
   const isOwner = role === 'OWNER'
+  const laporanRequest = useRef(createRequestSequence())
+  const statusRequest = useRef(createRequestSequence())
 
   useEffect(() => {
     const saved = loadPrinterConfig()
@@ -126,31 +129,39 @@ export default function LaporanClient({ warungId, warungNama, warungs, role, ini
   }, [])
 
   const fetchStatus = useCallback(async () => {
+    const requestId = statusRequest.current.next()
     try {
       const res = await fetch(`/api/kasir/status?${new URLSearchParams({ warungId: selectedWarungId })}`)
       const result = await res.json()
-      if (!result.success) return
+      if (!statusRequest.current.isCurrent(requestId) || !result.success) return
       setOpenShift(result.data.shift ?? null)
       setLatestShift(result.data.latestShift ?? null)
     } catch { /* silent */ }
   }, [selectedWarungId])
 
   const fetchLaporan = useCallback(async (date?: string) => {
+    const requestId = laporanRequest.current.next()
     setLoading(true)
     try {
       const params = new URLSearchParams({ warung_id: selectedWarungId })
       if (date) params.set('tanggal', date)
       const res = await fetch(`/api/laporan/harian?${params}`)
       const result = await res.json()
+      if (!laporanRequest.current.isCurrent(requestId)) return
       if (result.success) {
         setData(result.data)
         setTanggal(result.data.tanggal)
+        setCurrentWarungNama(result.data.warung.nama)
       } else {
         setFeedback({ type: 'error', message: result.message || 'Gagal memuat laporan' })
       }
     } catch {
-      setFeedback({ type: 'error', message: 'Koneksi ke server terganggu' })
-    } finally { setLoading(false) }
+      if (laporanRequest.current.isCurrent(requestId)) {
+        setFeedback({ type: 'error', message: 'Koneksi ke server terganggu' })
+      }
+    } finally {
+      if (laporanRequest.current.isCurrent(requestId)) setLoading(false)
+    }
   }, [selectedWarungId])
 
   useEffect(() => {
@@ -214,15 +225,24 @@ export default function LaporanClient({ warungId, warungNama, warungs, role, ini
   }
 
   function handlePrint() {
-    const printWindow = window.open('', '_blank', 'width=280,height=500')
-    if (printWindow) {
-      const receiptEl = document.querySelector('.print-receipt')
-      const receiptHTML = receiptEl ? receiptEl.outerHTML : ''
-      printWindow.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cetak Laporan</title><style>@page{size:auto;margin:0}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;margin:0;padding:0}body{width:100%;margin:0;padding:0 2mm;font-family:'Helvetica','Arial',sans-serif;font-size:15px;font-weight:bold;color:black;background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.print-receipt{width:100%;padding:0 2mm;text-align:center}.print-header{text-align:center;margin-bottom:3px}.receipt-logo{display:block;width:1.7cm;height:1.7cm;object-fit:contain;margin:0 auto 3px}.receipt-socials{text-align:center}.receipt-socials p{display:block;margin:0;text-align:center}.print-header h2{font-size:18px;text-transform:uppercase;margin:0 0 2px;line-height:1.3}.print-header p{font-size:14px;margin:0;line-height:1.3}.print-divider{border:none;border-top:1px dashed black;margin:3px 0}.print-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:2px}.print-table{page-break-inside:auto}.print-table thead{display:table-header-group}.print-table tr{page-break-inside:avoid;break-inside:avoid}.print-table th,.print-table td{padding:1px 0;line-height:1.4;overflow-wrap:anywhere}.print-table th{border-bottom:1px dashed black;font-size:13px}.text-right{text-align:right}.print-total{margin-top:3px;border-top:1px dashed black;padding-top:3px}.print-total-row{display:flex;justify-content:space-between;font-size:14px;line-height:1.4}.print-total-row.grand{font-size:17px;font-weight:800;margin-top:1px}.print-footer{text-align:center;margin-top:3px;margin-bottom:0;padding-bottom:0;font-size:14px;line-height:1.4}.print-footer p{margin:0;line-height:1.4}@media print{body{width:100%}.print-receipt{width:100%}}</style></head><body>${receiptHTML}</body></html>`)
-      printWindow.document.close()
-      printWindow.focus()
-      setTimeout(() => { printWindow.print() }, 300)
+    const receiptEl = document.querySelector<HTMLElement>('.print-receipt')
+    if (!receiptEl) {
+      setFeedback({ type: 'error', message: 'Data laporan belum siap dicetak.' })
+      return
     }
+
+    const printWindow = window.open('', '_blank', 'width=280,height=500')
+    if (!printWindow) {
+      setFeedback({ type: 'error', message: 'Browser memblokir jendela cetak. Izinkan popup lalu coba lagi.' })
+      return
+    }
+
+    printWindow.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cetak Laporan</title><style>@page{size:auto;margin:0}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;margin:0;padding:0}body{width:100%;margin:0;padding:0 2mm;font-family:'Helvetica','Arial',sans-serif;font-size:15px;font-weight:bold;color:black;background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.print-receipt{width:100%;padding:0 2mm;text-align:center}.print-header{text-align:center;margin-bottom:3px}.receipt-logo{display:block;width:1.7cm;height:1.7cm;object-fit:contain;margin:0 auto 3px}.receipt-socials{text-align:center}.receipt-socials p{display:block;margin:0;text-align:center}.print-header h2{font-size:18px;text-transform:uppercase;margin:0 0 2px;line-height:1.3}.print-header p{font-size:14px;margin:0;line-height:1.3}.print-divider{border:none;border-top:1px dashed black;margin:3px 0}.print-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:2px}.print-table{page-break-inside:auto}.print-table thead{display:table-header-group}.print-table tr{page-break-inside:avoid;break-inside:avoid}.print-table th,.print-table td{padding:1px 0;line-height:1.4;overflow-wrap:anywhere}.print-table th{border-bottom:1px dashed black;font-size:13px}.text-right{text-align:right}.print-total{margin-top:3px;border-top:1px dashed black;padding-top:3px}.print-total-row{display:flex;justify-content:space-between;font-size:14px;line-height:1.4}.print-total-row.grand{font-size:17px;font-weight:800;margin-top:1px}.print-footer{text-align:center;margin-top:3px;margin-bottom:0;padding-bottom:0;font-size:14px;line-height:1.4}.print-footer p{margin:0;line-height:1.4}@media print{body{width:100%}.print-receipt{width:100%}}</style></head><body>${receiptEl.outerHTML}</body></html>`)
+    printWindow.document.close()
+    printWindow.focus()
+    setTimeout(() => {
+      if (!printWindow.closed) printWindow.print()
+    }, 300)
   }
 
   const handlePrintWithRetry = async (bytes: Uint8Array, retries = 2): Promise<boolean> => {

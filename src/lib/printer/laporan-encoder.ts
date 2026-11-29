@@ -100,7 +100,7 @@ export async function encodeLaporan(
     parts.push(setAlign('left'))
   }
 
-  if (warungAlamat && !data.warung.nama) parts.push(center(stripPusat(warungAlamat)))
+  if (warungAlamat) parts.push(center(stripPusat(warungAlamat)))
   for (const social of SOCIAL_LINES) parts.push(center(social))
 
   parts.push(emit(drawLine(w)))

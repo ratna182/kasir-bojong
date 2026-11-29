@@ -255,7 +255,7 @@ class BluetoothPrinter {
     }
   }
 
-  async disconnect(): Promise<void> {
+  async disconnect(options: { keepConfig?: boolean } = {}): Promise<void> {
     try {
       if (this.device?.gatt?.connected) {
         this.device.gatt.disconnect()
@@ -266,7 +266,7 @@ class BluetoothPrinter {
     this.device = null
     this.characteristic = null
     this.setStatus('idle')
-    clearPrinterConfig()
+    if (!options.keepConfig) clearPrinterConfig()
   }
 
   async write(data: Uint8Array): Promise<boolean> {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Search, Clock, Printer } from 'lucide-react'
 import PrinterSetup from '@/components/PrinterSetup'
 import PrinterStatusBadge from '@/components/PrinterStatus'
@@ -144,14 +144,15 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
   const [expanded, setExpanded] = useState(false)
   const [printing, setPrinting] = useState(false)
   const [reprintingId, setReprintingId] = useState<string | null>(null)
+  const printJobSeq = useRef(0)
   const d = sesi.detail
 
-  // Handle print with auto-retry via forceReconnect
-  const handlePrintWithRetry = async (data: Uint8Array, retries = 2): Promise<boolean> => {
+  const handlePrintWithRetry = async (data: Uint8Array, jobId: string, retries = 2): Promise<boolean> => {
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const ok = await printer.print(data)
+      const result = await printer.printReceipt(data, `${jobId}-${attempt}`)
+      const ok = typeof result === 'boolean' ? result : result.ok
       if (ok) return true
-      
+
       if (attempt < retries) {
         console.log(`Print attempt ${attempt + 1} failed, trying forceReconnect...`)
         await printer.forceReconnect()
@@ -195,15 +196,24 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
   }
 
   function handlePrint() {
-    const printWindow = window.open('', '_blank', 'width=280,height=500')
-    if (printWindow) {
-      const receiptEl = document.querySelector(`#print-receipt-${sesi.id}`)
-      const receiptHTML = receiptEl ? receiptEl.outerHTML : ''
-      printWindow.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cetak Laporan</title><style>@page{size:auto;margin:0}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;margin:0;padding:0}body{width:100%;margin:0;padding:0 2mm;font-family:'Helvetica','Arial',sans-serif;font-size:15px;font-weight:bold;color:black;background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.print-receipt{width:100%;padding:0 2mm;text-align:center}.print-header{text-align:center;margin-bottom:3px}.receipt-logo{display:block;width:1.7cm;height:1.7cm;object-fit:contain;margin:0 auto 3px}.receipt-socials{text-align:center}.receipt-socials p{display:block;margin:0;text-align:center}.print-header h2{font-size:18px;text-transform:uppercase;margin:0 0 2px;line-height:1.3}.print-header p{font-size:14px;margin:0;line-height:1.3}.print-divider{border:none;border-top:1px dashed black;margin:3px 0}.print-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:2px}.print-table{page-break-inside:auto}.print-table thead{display:table-header-group}.print-table tr{page-break-inside:avoid;break-inside:avoid}.print-table th,.print-table td{padding:1px 0;line-height:1.4;overflow-wrap:anywhere}.print-table th{border-bottom:1px dashed black;font-size:13px}.text-right{text-align:right}.print-total{margin-top:3px;border-top:1px dashed black;padding-top:3px}.print-total-row{display:flex;justify-content:space-between;font-size:14px;line-height:1.4}.print-total-row.grand{font-size:17px;font-weight:800;margin-top:1px}.print-footer{text-align:center;margin-top:3px;margin-bottom:0;padding-bottom:0;font-size:14px;line-height:1.4}.print-footer p{margin:0;line-height:1.4}@media print{body{width:100%}.print-receipt{width:100%}}</style></head><body>${receiptHTML}</body></html>`)
-      printWindow.document.close()
-      printWindow.focus()
-      setTimeout(() => { printWindow.print() }, 300)
+    const receiptEl = document.querySelector<HTMLElement>(`#print-receipt-${sesi.id}`)
+    if (!receiptEl) {
+      alert('Data laporan belum siap dicetak.')
+      return
     }
+
+    const printWindow = window.open('', '_blank', 'width=280,height=500')
+    if (!printWindow) {
+      alert('Browser memblokir jendela cetak. Izinkan popup lalu coba lagi.')
+      return
+    }
+
+    printWindow.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cetak Laporan</title><style>@page{size:auto;margin:0}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;margin:0;padding:0}body{width:100%;margin:0;padding:0 2mm;font-family:'Helvetica','Arial',sans-serif;font-size:15px;font-weight:bold;color:black;background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.print-receipt{width:100%;padding:0 2mm;text-align:center}.print-header{text-align:center;margin-bottom:3px}.receipt-logo{display:block;width:1.7cm;height:1.7cm;object-fit:contain;margin:0 auto 3px}.receipt-socials{text-align:center}.receipt-socials p{display:block;margin:0;text-align:center}.print-header h2{font-size:18px;text-transform:uppercase;margin:0 0 2px;line-height:1.3}.print-header p{font-size:14px;margin:0;line-height:1.3}.print-divider{border:none;border-top:1px dashed black;margin:3px 0}.print-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:2px}.print-table{page-break-inside:auto}.print-table thead{display:table-header-group}.print-table tr{page-break-inside:avoid;break-inside:avoid}.print-table th,.print-table td{padding:1px 0;line-height:1.4;overflow-wrap:anywhere}.print-table th{border-bottom:1px dashed black;font-size:13px}.text-right{text-align:right}.print-total{margin-top:3px;border-top:1px dashed black;padding-top:3px}.print-total-row{display:flex;justify-content:space-between;font-size:14px;line-height:1.4}.print-total-row.grand{font-size:17px;font-weight:800;margin-top:1px}.print-footer{text-align:center;margin-top:3px;margin-bottom:0;padding-bottom:0;font-size:14px;line-height:1.4}.print-footer p{margin:0;line-height:1.4}@media print{body{width:100%}.print-receipt{width:100%}}</style></head><body>${receiptEl.outerHTML}</body></html>`)
+    printWindow.document.close()
+    printWindow.focus()
+    setTimeout(() => {
+      if (!printWindow.closed) printWindow.print()
+    }, 300)
   }
 
   async function handlePrintThermal() {
@@ -211,7 +221,7 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
     try {
       const data = buildLaporanData()
       const encoded = await encodeLaporan(data, sesi.ditutupOleh ?? sesi.dibukaOleh, sesi.warungAlamat, printerWidth)
-      const success = await handlePrintWithRetry(encoded)
+      const success = await handlePrintWithRetry(encoded, `riwayat-laporan-${sesi.id}-${++printJobSeq.current}`)
       if (success) {
         alert('Laporan berhasil dicetak.')
       } else {
@@ -239,7 +249,7 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
         reprint: true,
         width: printerWidth,
       })
-      const success = await handlePrintWithRetry(encoded)
+      const success = await handlePrintWithRetry(encoded, `riwayat-struk-${tx.id}-${++printJobSeq.current}`)
       alert(success ? 'Struk berhasil dicetak ulang.' : 'Gagal mencetak struk. Periksa printer lalu coba lagi.')
     } catch {
       alert('Gagal mencetak ulang struk.')
@@ -344,7 +354,7 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
                       <button
                         type="button"
                         onClick={() => handleReprint(tx)}
-                        disabled={reprintingId === tx.id}
+                        disabled={printing || Boolean(reprintingId)}
                         className="btn btn-sm btn-ghost"
                         style={{ fontSize: '0.7rem', padding: '0.2rem 0.4rem' }}
                       >
@@ -420,7 +430,7 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
 
           {/* TOMBOL CETAK */}
           <div className="no-print" style={{ marginTop: '1rem', display: 'flex', justifyContent: 'center' }}>
-            <button type="button" onClick={handlePrintThermal} disabled={printing} className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+            <button type="button" onClick={handlePrintThermal} disabled={printing || Boolean(reprintingId)} className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
               <Printer size={16} /> {printing ? 'Mencetak...' : 'Cetak Laporan'}
             </button>
           </div>

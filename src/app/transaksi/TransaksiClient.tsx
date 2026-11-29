@@ -71,6 +71,11 @@ type ReceiptPaymentMeta = {
   kembalian: number
 }
 
+type PrintAttempt = {
+  ok: boolean
+  error: string
+}
+
 type PreviewNotaData = {
   orderId: string | null
   nomorMeja: string
@@ -473,7 +478,9 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     }
   }
 
-  async function handlePrintTransaction(transaksi: CompletedTransaksi, payment: ReceiptPaymentMeta | null) {
+  async function handlePrintTransaction(transaksi: CompletedTransaksi, payment: ReceiptPaymentMeta | null): Promise<PrintAttempt> {
+    setError('')
+    setSuccess('')
     setPrinting(true)
     try {
       const encoded = await encodeReceipt({
@@ -492,15 +499,19 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
       const result = await printer.printReceipt(encoded, jobId)
       const ok = typeof result === 'boolean' ? result : result.ok
       if (!ok) {
-        setError(typeof result === 'boolean' ? printer.error || 'Gagal mencetak ke printer thermal' : `${result.error || 'Gagal mencetak'} (${result.status})`)
-      } else {
-        setSuccess('Struk terkirim ke printer')
+        const detail = typeof result === 'boolean'
+          ? printer.error || 'Gagal mencetak ke printer thermal'
+          : `${result.error || 'Gagal mencetak'} (${result.status})`
+        setError(detail)
+        return { ok: false, error: detail }
       }
-      return ok
+      setSuccess('Struk terkirim ke printer')
+      return { ok: true, error: '' }
     } catch (e) {
       console.error('Print error:', e)
-      setError(`Gagal mencetak: ${e instanceof Error ? e.message : 'Unknown error'}`)
-      return false
+      const detail = `Gagal mencetak: ${e instanceof Error ? e.message : 'Unknown error'}`
+      setError(detail)
+      return { ok: false, error: detail }
     } finally {
       setPrinting(false)
     }
@@ -671,16 +682,14 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
       setNomorMeja('')
       setSelectedOrder(null)
       directPayment.reset()
-      setError('')
-      setSuccess('')
-      await loadActiveOrders()
 
       const printed = await handlePrintTransaction(data.data, payment)
-      if (!printed) {
-        setError('Dibayar, struk gagal dicetak. Periksa printer lalu klik Cetak Struk.')
+      if (!printed.ok) {
+        setError(`Dibayar, struk gagal dicetak. ${printed.error} Periksa printer lalu klik Cetak Struk.`)
       } else {
         setSuccess('Pembayaran berhasil dan struk terkirim ke printer.')
       }
+      await loadActiveOrders()
     } catch {
       setBayarLangsungError('Koneksi internet bermasalah. Gagal memproses pembayaran.')
     } finally {
@@ -711,15 +720,23 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
       })
       const data = await res.json()
       if (data.success) {
-        setReceiptPayment(
-          savedPayment.cashMeta
-            ? { uangDiterima: savedPayment.cashMeta.uangDiterima, kembalian: savedPayment.cashMeta.kembalian }
-            : null
-        )
-        setCompletedTransaksi(data.data)
-        rememberCompletedShiftTransaction(data.data)
+        const paid = data.data
+        const payment = savedPayment.cashMeta
+          ? { uangDiterima: savedPayment.cashMeta.uangDiterima, kembalian: savedPayment.cashMeta.kembalian }
+          : null
+        setReceiptPayment(payment)
+        setCompletedTransaksi(paid)
+        rememberCompletedShiftTransaction(paid)
         setShowReceiptModal(true)
+        resetIdempotencyKey()
         resetOrderInput()
+
+        const printed = await handlePrintTransaction(paid, payment)
+        if (!printed.ok) {
+          setError(`Dibayar, struk gagal dicetak. ${printed.error} Periksa printer lalu klik Cetak Struk.`)
+        } else {
+          setSuccess('Pembayaran berhasil dan struk terkirim ke printer.')
+        }
         await loadActiveOrders()
       } else {
         setError(data.message || 'Gagal memproses pembayaran.')

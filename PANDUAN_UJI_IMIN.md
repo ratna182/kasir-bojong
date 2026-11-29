@@ -8,7 +8,7 @@ Dokumen ini untuk memastikan APK **Pinang Ranti** terpasang dan semua fungsi ber
 |---|---|
 | Nama aplikasi | Pinang Ranti |
 | Package | `id.kasirbojongkulur.kasir` |
-| Versi | 1.6.3 (versionCode 22) |
+| Versi | 1.6.4 (versionCode 23) |
 | Server | `https://kasir-pinang-ranti.vrtx-lab.workers.dev` |
 | Printer | Bluetooth SPP, LAN, dan USB |
 
@@ -66,7 +66,7 @@ Centang satu per satu. Kalau ada yang gagal, catat langkah nomornya.
 | Gejala | Penyebab umum | Tindakan |
 |---|---|---|
 | `Bridge: tidak tersedia` | Dibuka di browser, bukan APK | Jalankan dari aplikasi APK |
-| Tombol iMin tidak muncul | `window.IMinPrinter` tidak ada | Pastikan memakai APK terbaru (1.6.3) |
+| Tombol iMin tidak muncul | `window.IMinPrinter` tidak ada | Pastikan memakai APK terbaru (1.6.4) |
 | Printer tidak terhubung | Printer belum pairing / dipakai app lain | Putuskan koneksi Bluetooth lain, ulangi Connect |
 | Kertas kosong | Lebar/encoding tidak cocok | Coba 58mm/80mm di Setup Printer |
 | Struk terpotong | Lebar melebihi kertas | Gunakan 80mm untuk printer built-in |

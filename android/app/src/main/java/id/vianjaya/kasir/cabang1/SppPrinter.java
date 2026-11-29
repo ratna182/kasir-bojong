@@ -297,25 +297,27 @@ public final class SppPrinter {
 
     private JSONObject write(BluetoothSocket socket, byte[] data, PrintState state) {
         OutputStream output = null;
+        int offset = state.sent;
         try {
             output = socket.getOutputStream();
-            // A logo makes the stream several KB; the printer buffer is happier with steady chunks.
-            for (int offset = 0; offset < data.length; offset += WRITE_CHUNK_BYTES) {
+            while (offset < data.length) {
                 int length = Math.min(WRITE_CHUNK_BYTES, data.length - offset);
                 output.write(data, offset, length);
                 output.flush();
-                if (offset + length < data.length) {
+                offset += length;
+                state.sent = offset;
+                state.bytes = offset;
+                if (offset < data.length) {
                     try { Thread.sleep(WRITE_CHUNK_GAP_MS); }
                     catch (InterruptedException error) { Thread.currentThread().interrupt(); return failure("spp-write-failed", error); }
                 }
             }
             state.flushed = true;
-            state.bytes = data.length;
             try { Thread.sleep(150L); }
             catch (InterruptedException error) { Thread.currentThread().interrupt(); }
-            return success(state, data.length);
+            return success(state, state.sent);
         } catch (Throwable error) {
-            if (state.flushed) return success(state, state.bytes);
+            if (state.flushed) return success(state, state.sent);
             return failure("spp-write-failed", error);
         } finally {
             try { if (output != null) output.close(); } catch (Exception ignored) { }
@@ -479,6 +481,7 @@ public final class SppPrinter {
 
     private static final class PrintState {
         volatile boolean flushed;
+        volatile int sent;
         volatile int bytes;
         volatile String method = "unknown";
     }

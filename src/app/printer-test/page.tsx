@@ -67,7 +67,7 @@ export default function PrinterTestPage() {
     const connected = await printer.connectImin()
     const nextStatus = await iminPrinter.getStatus()
     setStatus(nextStatus)
-    addLog(`SPP connect ok=${connected} status=${nextStatus}`)
+    addLog(`SPP connect ok=${connected} status=${nextStatus} error=${printer.error}`)
     await refreshNativeInfo()
   }
 
