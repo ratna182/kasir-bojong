@@ -38,7 +38,7 @@ export default async function TransaksiPage() {
 
   const kasirState = await getKasirSessionState(prisma, warung.id, activeSession.id)
 
-  const [menus, warungMenus, activeOrders] = await Promise.all([
+  const [menus, warungMenus, activeOrders, completedTransactions] = await Promise.all([
     prisma.menu.findMany({
       where: { warungId: activeSession.warungId, isAktif: true },
       include: { category: { select: { id: true, nama: true } } },
@@ -68,6 +68,22 @@ export default async function TransaksiPage() {
         },
       },
       orderBy: { updatedAt: 'desc' },
+    }),
+    prisma.transaksi.findMany({
+      where: {
+        warungId: activeSession.warungId,
+        shiftId: kasirState.shift?.id ?? '__no_open_shift__',
+        status: 'SELESAI',
+      },
+      select: {
+        id: true,
+        nomorMeja: true,
+        total: true,
+        metodePembayaran: true,
+        createdAt: true,
+        pembayaran: { select: { metode: true, jumlah: true } },
+      },
+      orderBy: { createdAt: 'desc' },
     }),
   ])
 
@@ -102,6 +118,15 @@ export default async function TransaksiPage() {
     })),
   }))
 
+  const serializedCompletedTransactions = (kasirState.shift ? completedTransactions : []).map((transaction) => ({
+    id: transaction.id,
+    nomorMeja: transaction.nomorMeja,
+    total: transaction.total,
+    metodePembayaran: transaction.metodePembayaran,
+    createdAt: transaction.createdAt.toISOString(),
+    pembayaran: transaction.pembayaran.map((payment) => ({ metode: payment.metode, jumlah: payment.jumlah })),
+  }))
+
   return (
     <div className="app-container">
       <Navbar session={activeSession} activePage="transaksi" />
@@ -111,6 +136,7 @@ export default async function TransaksiPage() {
           session={activeSession}
           menus={serializedMenus}
           initialActiveOrders={serializedActiveOrders}
+          initialCompletedTransactions={serializedCompletedTransactions}
           isKasirClosed={!kasirState.shift}
           isShiftOvertime={kasirState.overtime}
         />

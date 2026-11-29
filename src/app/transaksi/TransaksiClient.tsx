@@ -9,6 +9,7 @@ import PaymentFields, { usePaymentForm } from '@/components/PaymentFields'
 import NotaPreview, { type NotaPreviewItem } from '@/components/NotaPreview'
 import PrinterSetup from '@/components/PrinterSetup'
 import PrinterStatusBadge from '@/components/PrinterStatus'
+import ReprintShiftStruk, { type CompletedShiftTransaction } from '@/components/ReprintShiftStruk'
 import RupiahInput from '@/components/RupiahInput'
 import { isRupiahAmount } from '@/lib/rupiah'
 import { printer } from '@/lib/printer'
@@ -93,6 +94,7 @@ interface TransaksiClientProps {
   }
   menus: Menu[]
   initialActiveOrders: ActiveOrder[]
+  initialCompletedTransactions: CompletedShiftTransaction[]
   isKasirClosed: boolean
   isShiftOvertime?: boolean
 }
@@ -106,7 +108,7 @@ function createIdempotencyKey() {
   return `${Date.now()}${Math.random().toString(36).slice(2)}`
 }
 
-export default function TransaksiClient({ session, menus: initialMenus, initialActiveOrders, isKasirClosed, isShiftOvertime }: TransaksiClientProps) {
+export default function TransaksiClient({ session, menus: initialMenus, initialActiveOrders, initialCompletedTransactions, isKasirClosed, isShiftOvertime }: TransaksiClientProps) {
   const isKranggan = session.username.toLowerCase().includes('kranggan') || session.warungNama?.toLowerCase().includes('kranggan')
   const isPinangRanti = !isKranggan
   const hasLesehan = session.username === 'kasir1' || isKranggan
@@ -125,6 +127,8 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [activeOrders, setActiveOrders] = useState<ActiveOrder[]>(initialActiveOrders)
+  const [completedShiftTransactions, setCompletedShiftTransactions] = useState<CompletedShiftTransaction[]>(initialCompletedTransactions)
+  const [reprintingShiftId, setReprintingShiftId] = useState<string | null>(null)
   const [selectedOrder, setSelectedOrder] = useState<ActiveOrder | null>(null)
   const [completedTransaksi, setCompletedTransaksi] = useState<CompletedTransaksi | null>(null)
   const [showReceiptModal, setShowReceiptModal] = useState(false)
@@ -422,6 +426,53 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     }
   }
 
+  function rememberCompletedShiftTransaction(paid: CompletedTransaksi) {
+    const transaction: CompletedShiftTransaction = {
+      id: paid.id,
+      nomorMeja: paid.nomorMeja,
+      total: Number(paid.total),
+      metodePembayaran: paid.metodePembayaran ?? null,
+      createdAt: paid.createdAt,
+      pembayaran: (paid.pembayaran ?? []).map((payment) => ({ metode: payment.metode, jumlah: payment.jumlah })),
+    }
+    setCompletedShiftTransactions((prev) => (prev.some((item) => item.id === transaction.id) ? prev : [transaction, ...prev]))
+  }
+
+  async function handleReprintShiftTransaction(transaction: CompletedShiftTransaction) {
+    setError('')
+    setSuccess('')
+    setReprintingShiftId(transaction.id)
+    try {
+      const res = await fetch(`/api/transaksi/${transaction.id}`)
+      const data = await res.json()
+      if (!data.success) {
+        setError(data.message || 'Gagal mengambil detail transaksi.')
+        return
+      }
+
+      const encoded = await encodeReceipt({
+        transaction: data.data,
+        cashier: data.data.kasirNama || session.namaLengkap || session.username,
+        warungNama: data.data.warungNama || session.warungNama,
+        warungAlamat: data.data.warungAlamat ?? session.warungAlamat,
+        reprint: true,
+        width: printerWidth,
+      })
+      const jobId = `${transaction.id}-reprint-${printJobSeq.current++}`
+      const result = await printer.printReceipt(encoded, jobId)
+      const ok = typeof result === 'boolean' ? result : result.ok
+      if (!ok) {
+        setError(typeof result === 'boolean' ? printer.error || 'Gagal mencetak struk. Periksa printer lalu coba lagi.' : `${result.error || 'Gagal mencetak struk.'} (${result.status})`)
+      } else {
+        setSuccess('Struk berhasil dicetak ulang.')
+      }
+    } catch (e) {
+      setError(`Gagal mencetak ulang struk. ${e instanceof Error ? e.message : ''}`.trim())
+    } finally {
+      setReprintingShiftId(null)
+    }
+  }
+
   async function handlePrintTransaction(transaksi: CompletedTransaksi, payment: ReceiptPaymentMeta | null) {
     setPrinting(true)
     try {
@@ -611,6 +662,7 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
 
       setReceiptPayment(payment)
       setCompletedTransaksi(data.data)
+      rememberCompletedShiftTransaction(data.data)
       setShowBayarLangsung(false)
       setShowPreviewNota(false)
       setShowReceiptModal(true)
@@ -665,6 +717,7 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
             : null
         )
         setCompletedTransaksi(data.data)
+        rememberCompletedShiftTransaction(data.data)
         setShowReceiptModal(true)
         resetOrderInput()
         await loadActiveOrders()
@@ -754,6 +807,14 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
           </div>
         )}
       </div>
+
+      {isPinangRanti && (
+        <ReprintShiftStruk
+          transactions={completedShiftTransactions}
+          reprintingId={reprintingShiftId}
+          onReprint={handleReprintShiftTransaction}
+        />
+      )}
 
       {/* POS Two-Column Grid */}
       <div className="no-print pos-grid">
