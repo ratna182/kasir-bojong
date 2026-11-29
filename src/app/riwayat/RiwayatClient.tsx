@@ -7,6 +7,7 @@ import PrinterStatusBadge from '@/components/PrinterStatus'
 import { printer } from '@/lib/printer'
 import { loadPrinterConfig } from '@/lib/printer/storage'
 import { encodeLaporan, type LaporanData } from '@/lib/printer/laporan-encoder'
+import { encodeReceipt } from '@/lib/printer/receipt-encoder'
 import { BRAND_NAME, formatBranchLine, SOCIAL_LINES, stripPusat } from '@/lib/branch-config'
 import { formatWibDateTime } from '@/lib/time'
 
@@ -18,6 +19,7 @@ interface RekapItem {
 }
 
 interface TransaksiItem {
+  id: string
   nomorMeja: string
   total: number
   metodePembayaran: string
@@ -141,6 +143,7 @@ export default function RiwayatClient({ session, initialKasirSesis, initialStart
 function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '58mm' | '80mm' }) {
   const [expanded, setExpanded] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [reprintingId, setReprintingId] = useState<string | null>(null)
   const d = sesi.detail
 
   // Handle print with auto-retry via forceReconnect
@@ -217,6 +220,32 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
     } catch {
       alert('Gagal mencetak laporan.')
     } finally { setPrinting(false) }
+  }
+
+  async function handleReprint(tx: TransaksiItem) {
+    setReprintingId(tx.id)
+    try {
+      const res = await fetch(`/api/transaksi/${tx.id}`)
+      const data = await res.json()
+      if (!data.success) {
+        alert(data.message || 'Gagal mengambil detail transaksi.')
+        return
+      }
+      const encoded = await encodeReceipt({
+        transaction: data.data,
+        cashier: data.data.kasirNama,
+        warungNama: data.data.warungNama,
+        warungAlamat: data.data.warungAlamat,
+        reprint: true,
+        width: printerWidth,
+      })
+      const success = await handlePrintWithRetry(encoded)
+      alert(success ? 'Struk berhasil dicetak ulang.' : 'Gagal mencetak struk. Periksa printer lalu coba lagi.')
+    } catch {
+      alert('Gagal mencetak ulang struk.')
+    } finally {
+      setReprintingId(null)
+    }
   }
 
   return (
@@ -301,6 +330,7 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
                   <th style={{ padding: '0.2rem 0', textAlign: 'left' }}>WAKTU</th>
                   <th style={{ padding: '0.2rem 0', textAlign: 'left' }}>METODE</th>
                   <th style={{ padding: '0.2rem 0', textAlign: 'right' }}>TOTAL</th>
+                  <th style={{ padding: '0.2rem 0', textAlign: 'right' }}>CETAK</th>
                 </tr>
               </thead>
               <tbody>
@@ -308,8 +338,19 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
                   <tr key={i}>
                     <td style={{ padding: '0.15rem 0' }}>{tx.nomorMeja}</td>
                     <td style={{ padding: '0.15rem 0' }}>{new Date(tx.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td style={{ padding: '0.15rem 0' }}>{tx.metodePembayaran === 'QRIS' ? 'QRIS' : tx.metodePembayaran === 'TRANSFER' ? 'TRSF' : 'CASH'}</td>
+                    <td style={{ padding: '0.15rem 0' }}>{tx.metodePembayaran === 'QRIS' ? 'QRIS' : tx.metodePembayaran === 'TRANSFER' ? 'TRSF' : tx.metodePembayaran === 'SPLIT' ? 'SPLIT' : 'CASH'}</td>
                     <td style={{ padding: '0.15rem 0', textAlign: 'right' }}>{tx.total.toLocaleString('id-ID')}</td>
+                    <td style={{ padding: '0.15rem 0', textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleReprint(tx)}
+                        disabled={reprintingId === tx.id}
+                        className="btn btn-sm btn-ghost"
+                        style={{ fontSize: '0.7rem', padding: '0.2rem 0.4rem' }}
+                      >
+                        {reprintingId === tx.id ? '...' : 'Cetak'}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -421,7 +462,7 @@ function LaporanCard({ sesi, printerWidth }: { sesi: KasirSesi; printerWidth: '5
               <tr key={i}>
                 <td>{tx.nomorMeja}</td>
                 <td>{new Date(tx.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</td>
-                <td>{tx.metodePembayaran === 'QRIS' ? 'QRIS' : tx.metodePembayaran === 'TRANSFER' ? 'TRSF' : 'CASH'}</td>
+                <td>{tx.metodePembayaran === 'QRIS' ? 'QRIS' : tx.metodePembayaran === 'TRANSFER' ? 'TRSF' : tx.metodePembayaran === 'SPLIT' ? 'SPLIT' : 'CASH'}</td>
                 <td className="text-right">{tx.total.toLocaleString('id-ID')}</td>
               </tr>
             ))}

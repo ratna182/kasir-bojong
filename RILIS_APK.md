@@ -24,14 +24,16 @@ Prosedur rilis APK Pinang Ranti, termasuk signing di CI dan backup keystore.
    ```
 2. Bump versi di `android/app/build.gradle`:
    ```gradle
-   versionCode 15        // selalu naik
-   versionName "1.5.6"
+    versionCode 20        // selalu naik
+    versionName "1.6.1"
+
    ```
 3. Commit dan push ke `master`:
    ```powershell
    git add -A
-   git commit -m "release: v1.5.4 (13)"
-   git push origin master
+    git commit -m "release: v1.6.1 (20)"
+
+   git push origin cloudflare-migration
    ```
 4. CI `Build Android APK` berjalan otomatis: test → build web → build APK → verifikasi signature → upload artifact.
 5. Unduh artifact:

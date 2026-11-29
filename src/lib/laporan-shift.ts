@@ -68,13 +68,16 @@ type LaporanDb = Pick<
   'kasirShift' | 'transaksi' | 'menu' | 'warung' | 'activityLog'
 >
 
+type MetodePembayaranLaporan = 'CASH' | 'QRIS' | 'TRANSFER' | 'SPLIT'
+
 interface ShiftTransaction {
   id: string
   nomorMeja: string
   total: number
-  metodePembayaran: 'CASH' | 'QRIS' | 'TRANSFER' | null
+  metodePembayaran: MetodePembayaranLaporan | null
   createdAt: Date
   items: Array<{ menuId: string; namaMenu: string; qty: number; subtotal: number }>
+  pembayaran?: Array<{ metode: MetodePembayaranLaporan; jumlah: number }>
 }
 
 function emptyTotals() {
@@ -82,10 +85,26 @@ function emptyTotals() {
 }
 
 function addTotals(target: ReturnType<typeof emptyTotals>, transaksi: ShiftTransaction) {
-  if (transaksi.metodePembayaran === 'QRIS') target.totalQRIS += transaksi.total
-  else if (transaksi.metodePembayaran === 'TRANSFER') target.totalTransfer += transaksi.total
-  else target.totalCash += transaksi.total
+  const payments = transaksi.pembayaran ?? []
+  if (payments.length > 0) {
+    for (const payment of payments) {
+      if (payment.metode === 'QRIS') target.totalQRIS += payment.jumlah
+      else if (payment.metode === 'TRANSFER') target.totalTransfer += payment.jumlah
+      else if (payment.metode === 'CASH') target.totalCash += payment.jumlah
+    }
+  } else if (transaksi.metodePembayaran !== 'SPLIT') {
+    if (transaksi.metodePembayaran === 'QRIS') target.totalQRIS += transaksi.total
+    else if (transaksi.metodePembayaran === 'TRANSFER') target.totalTransfer += transaksi.total
+    else target.totalCash += transaksi.total
+  }
   for (const item of transaksi.items) target.jumlahItem += item.qty
+}
+
+function transactionMethodLabel(transaksi: ShiftTransaction): string {
+  const payments = transaksi.pembayaran ?? []
+  if (payments.length > 1) return 'SPLIT'
+  if (payments.length === 1) return payments[0].metode
+  return transaksi.metodePembayaran || 'CASH'
 }
 
 export async function buildLaporanHarian(
@@ -111,7 +130,7 @@ export async function buildLaporanHarian(
         penutup: { select: { namaLengkap: true, username: true } },
         transaksis: {
           where: { status: 'SELESAI' },
-          include: { items: true },
+          include: { items: true, pembayaran: true },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -124,7 +143,7 @@ export async function buildLaporanHarian(
         createdAt: { gte: day.today, lt: day.tomorrow },
         status: 'SELESAI',
       },
-      include: { items: true },
+      include: { items: true, pembayaran: true },
       orderBy: { createdAt: 'asc' },
     }),
     db.activityLog.findMany({
@@ -153,7 +172,7 @@ export async function buildLaporanHarian(
       transaksi.push({
         nomorMeja: transaction.nomorMeja,
         total: transaction.total,
-        metodePembayaran: transaction.metodePembayaran || 'CASH',
+        metodePembayaran: transactionMethodLabel(transaction),
         createdAt: transaction.createdAt.toISOString(),
         shiftId: shift.id,
         shiftNomor: shift.nomor,
@@ -193,7 +212,7 @@ export async function buildLaporanHarian(
       transaksi.push({
         nomorMeja: transaction.nomorMeja,
         total: transaction.total,
-        metodePembayaran: transaction.metodePembayaran || 'CASH',
+        metodePembayaran: transactionMethodLabel(transaction),
         createdAt: transaction.createdAt.toISOString(),
         shiftId: null,
         shiftNomor: null,

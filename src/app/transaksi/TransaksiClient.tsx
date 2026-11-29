@@ -3,8 +3,9 @@
 import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Search, ShoppingCart, X, Minus, Plus, Printer, CreditCard, Banknote, CheckCircle, Trash2, Pencil, Eye, Keyboard, Save } from 'lucide-react'
+import { Search, ShoppingCart, X, Minus, Plus, Printer, CheckCircle, Trash2, Pencil, Eye, Keyboard, Save } from 'lucide-react'
 import Receipt, { type PrinterWidth } from '@/components/Receipt'
+import PaymentFields, { usePaymentForm } from '@/components/PaymentFields'
 import NotaPreview, { type NotaPreviewItem } from '@/components/NotaPreview'
 import PrinterSetup from '@/components/PrinterSetup'
 import PrinterStatusBadge from '@/components/PrinterStatus'
@@ -13,7 +14,6 @@ import { isRupiahAmount } from '@/lib/rupiah'
 import { printer } from '@/lib/printer'
 import { loadPrinterConfig } from '@/lib/printer/storage'
 import { encodeReceipt } from '@/lib/printer/receipt-encoder'
-import { hitungKembalian, generateQuickAmounts } from '@/lib/payment/cash'
 import { QUICK_TABLES, LESEHAN, TABLE_LIMITS, TABLE_ROWS, buildTableName, type TableKind, type TableRow } from '@/lib/table-layout'
 import { sortByName } from '@/lib/menu-sort'
 
@@ -41,6 +41,12 @@ interface CompletedTransaksi {
   nomorMeja: string
   total: number
   metodePembayaran?: string | null
+  pembayaran?: Array<{
+    metode: string
+    jumlah: number
+    uangDiterima?: number | null
+    kembalian?: number | null
+  }>
   tanggal: string
   createdAt: string
   items: Array<{
@@ -120,7 +126,6 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
   const [success, setSuccess] = useState('')
   const [activeOrders, setActiveOrders] = useState<ActiveOrder[]>(initialActiveOrders)
   const [selectedOrder, setSelectedOrder] = useState<ActiveOrder | null>(null)
-  const [metodePembayaran, setMetodePembayaran] = useState<'CASH' | 'TRANSFER'>('CASH')
   const [completedTransaksi, setCompletedTransaksi] = useState<CompletedTransaksi | null>(null)
   const [showReceiptModal, setShowReceiptModal] = useState(false)
   const [printerWidth, setPrinterWidth] = useState<PrinterWidth>('80mm')
@@ -139,16 +144,12 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
 
   const [showPrinterSetup, setShowPrinterSetup] = useState(false)
   const [printing, setPrinting] = useState(false)
-  const [uangDiterima, setUangDiterima] = useState<number | ''>('')
-  const [kembalianResult, setKembalianResult] = useState<ReturnType<typeof hitungKembalian> | null>(null)
   const [receiptPayment, setReceiptPayment] = useState<ReceiptPaymentMeta | null>(null)
   const [showBayarLangsung, setShowBayarLangsung] = useState(false)
   const [showPreviewNota, setShowPreviewNota] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [previewData, setPreviewData] = useState<PreviewNotaData | null>(null)
-  const [bayarLangsungMetode, setBayarLangsungMetode] = useState<'CASH' | 'TRANSFER'>('CASH')
-  const [bayarLangsungUang, setBayarLangsungUang] = useState<number | ''>('')
   const [bayarLangsungError, setBayarLangsungError] = useState('')
   const [idempotencyKey, setIdempotencyKey] = useState(createIdempotencyKey)
 
@@ -199,23 +200,6 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     return grouped
   }, [filteredMenus])
 
-  const quickAmounts = useMemo(() => {
-    if (!selectedOrder) return []
-    return generateQuickAmounts(selectedOrder.total)
-  }, [selectedOrder?.total])
-
-  useEffect(() => {
-    if (metodePembayaran !== 'CASH' || !selectedOrder) {
-      setKembalianResult(null)
-      return
-    }
-    if (uangDiterima === '' || uangDiterima < 0) {
-      setKembalianResult(null)
-      return
-    }
-    setKembalianResult(hitungKembalian(uangDiterima, selectedOrder.total))
-  }, [uangDiterima, selectedOrder?.total, metodePembayaran])
-
   const loadActiveOrders = useCallback(async () => {
     const res = await fetch('/api/transaksi/open')
     const data = await res.json()
@@ -249,7 +233,7 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     setNomorMeja(order.nomorMeja)
     setError('')
     setSuccess('')
-    setUangDiterima('')
+    savedPayment.reset()
     setShowBayarLangsung(false)
     setShowPreviewNota(false)
     resetIdempotencyKey()
@@ -388,10 +372,10 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     setSelectedOrder(null)
     setError('')
     setSuccess('')
-    setUangDiterima('')
+    savedPayment.reset()
+    directPayment.reset()
     setShowBayarLangsung(false)
     setShowPreviewNota(false)
-    setBayarLangsungUang('')
     setBayarLangsungError('')
   }
 
@@ -399,11 +383,8 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
   const totalItemCount = useMemo(() => cart.reduce((sum, item) => sum + item.qty, 0), [cart])
   const selectedItemCount = useMemo(() => selectedOrder?.items.reduce((sum, item) => sum + item.qty, 0) || 0, [selectedOrder])
   const bayarLangsungTotal = grandTotal + (selectedOrder?.total ?? 0)
-  const bayarLangsungQuickAmounts = useMemo(() => generateQuickAmounts(bayarLangsungTotal), [bayarLangsungTotal])
-  const bayarLangsungKembalian = useMemo(() => {
-    if (bayarLangsungMetode !== 'CASH' || bayarLangsungUang === '' || bayarLangsungUang < 0) return null
-    return hitungKembalian(bayarLangsungUang, bayarLangsungTotal)
-  }, [bayarLangsungMetode, bayarLangsungUang, bayarLangsungTotal])
+  const savedPayment = usePaymentForm(selectedOrder?.total ?? 0)
+  const directPayment = usePaymentForm(bayarLangsungTotal)
 
   async function handleCheckout() {
     setError('')
@@ -519,8 +500,7 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     if (isKasirClosed) { setError('Buka kasir terlebih dahulu.'); return }
     if (!nomorMeja.trim()) { setError('Harap masukkan nomor meja atau pilih dari tombol meja.'); return }
     if (cart.length === 0 && !selectedOrder) { setError('Keranjang pesanan masih kosong. Pilih menu di sebelah kiri.'); return }
-    setBayarLangsungMetode('CASH')
-    setBayarLangsungUang('')
+    directPayment.reset()
     setBayarLangsungError('')
     setShowBayarLangsung(true)
   }
@@ -588,12 +568,9 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     if (isKasirClosed) { setBayarLangsungError('Buka kasir terlebih dahulu.'); return }
     if (!nomorMeja.trim()) { setBayarLangsungError('Harap masukkan nomor meja atau pilih dari tombol meja.'); return }
     if (cart.length === 0 && !selectedOrder) { setBayarLangsungError('Keranjang pesanan masih kosong.'); return }
-    if (bayarLangsungMetode === 'CASH') {
-      if (bayarLangsungUang === '') { setBayarLangsungError('Masukkan uang yang diterima.'); return }
-      if (bayarLangsungKembalian && !bayarLangsungKembalian.isValid) {
-        setBayarLangsungError(bayarLangsungKembalian.message)
-        return
-      }
+    if (!directPayment.payments) {
+      setBayarLangsungError(directPayment.error || 'Lengkapi pembayaran.')
+      return
     }
 
     setPaying(true)
@@ -601,11 +578,13 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
     setError('')
     setSuccess('')
     try {
+      const payments = directPayment.payments
       const body: Record<string, unknown> = {
         nomorMeja: nomorMeja.trim(),
         orderId: selectedOrder?.id,
         idempotencyKey,
-        metodePembayaran: bayarLangsungMetode,
+        pembayaran: payments,
+        metodePembayaran: payments.length > 1 ? 'SPLIT' : payments[0].metode,
         items: cart.map((item) => ({
           menuId: item.menuId,
           qty: item.qty,
@@ -613,9 +592,6 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
           diskonSatuan: item.diskonSatuan,
           catatan: item.catatan,
         })),
-      }
-      if (bayarLangsungMetode === 'CASH') {
-        body.uangDiterima = bayarLangsungUang
       }
 
       const res = await fetch('/api/transaksi/bayar-langsung', {
@@ -642,8 +618,7 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
       setCart([])
       setNomorMeja('')
       setSelectedOrder(null)
-      setUangDiterima('')
-      setKembalianResult(null)
+      directPayment.reset()
       setError('')
       setSuccess('')
       await loadActiveOrders()
@@ -664,21 +639,18 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
   async function handlePayOrder() {
     if (!selectedOrder) return
     if (cart.length > 0) { setError('Simpan tambahan item dulu sebelum bayar.'); return }
-    if (metodePembayaran === 'CASH') {
-      if (uangDiterima === '') { setError('Masukkan uang yang diterima.'); return }
-      if (kembalianResult && !kembalianResult.isValid) {
-        setError(kembalianResult.message)
-        return
-      }
+    if (!savedPayment.payments) {
+      setError(savedPayment.error || 'Lengkapi pembayaran.')
+      return
     }
     setError('')
     setSuccess('')
     setPaying(true)
     try {
-      const body: Record<string, unknown> = { metodePembayaran }
-      if (metodePembayaran === 'CASH' && typeof uangDiterima === 'number') {
-        body.uangDiterima = uangDiterima
-        body.kembalian = kembalianResult?.kembalian ?? 0
+      const payments = savedPayment.payments
+      const body: Record<string, unknown> = {
+        pembayaran: payments,
+        metodePembayaran: payments.length > 1 ? 'SPLIT' : payments[0].metode,
       }
       const res = await fetch(`/api/transaksi/${selectedOrder.id}/bayar`, {
         method: 'POST',
@@ -688,8 +660,8 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
       const data = await res.json()
       if (data.success) {
         setReceiptPayment(
-          metodePembayaran === 'CASH' && typeof uangDiterima === 'number'
-            ? { uangDiterima, kembalian: kembalianResult?.kembalian ?? 0 }
+          savedPayment.cashMeta
+            ? { uangDiterima: savedPayment.cashMeta.uangDiterima, kembalian: savedPayment.cashMeta.kembalian }
             : null
         )
         setCompletedTransaksi(data.data)
@@ -1143,66 +1115,18 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
                   <strong>Total Order</strong>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>Rp {selectedOrder.total.toLocaleString('id-ID')}</strong>
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem' }}>
-                  {(['CASH', 'TRANSFER'] as const).map((method) => (
-                    <button
-                      key={method}
-                      type="button"
-                      onClick={() => setMetodePembayaran(method)}
-                      className={`btn btn-sm ${metodePembayaran === method ? 'btn-primary' : 'btn-ghost'}`}
-                      style={{ flex: 1, justifyContent: 'center' }}
-                    >
-                      {method === 'CASH' ? <Banknote size={14} /> : <CreditCard size={14} />}
-                      {method}
-                    </button>
-                  ))}
-                </div>
-
-                {metodePembayaran === 'CASH' && (
-                  <div style={{ marginBottom: '0.75rem' }}>
-                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginBottom: '0.5rem' }}>
-                      Uang Diterima
-                    </label>
-                    <RupiahInput
-                      placeholder="Masukkan jumlah uang"
-                      value={uangDiterima}
-                      onValueChange={setUangDiterima}
-                      className="form-input"
-                      ariaLabel="Uang diterima"
-                      style={{ fontSize: '1.25rem', padding: '0.75rem', width: '100%', fontWeight: 700 }}
-                    />
-                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-                      {quickAmounts.map((amount) => (
-                        <button
-                          key={amount}
-                          type="button"
-                          onClick={() => setUangDiterima(amount)}
-                          className={`btn btn-sm ${uangDiterima === amount ? 'btn-primary' : 'btn-ghost'}`}
-                          style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
-                        >
-                          {amount === selectedOrder.total ? 'Uang Pas' : `Rp ${amount.toLocaleString('id-ID')}`}
-                        </button>
-                      ))}
-                    </div>
-                    {kembalianResult && (
-                      <div style={{
-                        fontSize: '1.5rem',
-                        fontWeight: 800,
-                        color: kembalianResult.isValid ? 'var(--color-success)' : 'var(--color-danger)',
-                        marginTop: '0.75rem',
-                        textAlign: 'center',
-                        fontFamily: 'var(--font-fraunces), serif'
-                      }}>
-                        {kembalianResult.message}
-                      </div>
-                    )}
-                  </div>
-                )}
+                <PaymentFields
+                  form={savedPayment}
+                  total={selectedOrder.total}
+                  disabled={paying}
+                  idPrefix="order-payment"
+                  allowSplit={isPinangRanti}
+                />
 
                 <button
                   type="button"
                   onClick={handlePayOrder}
-                  disabled={paying || cart.length > 0 || selectedOrder.items.length === 0 || (metodePembayaran === 'CASH' && kembalianResult !== null && !kembalianResult.isValid)}
+                  disabled={paying || cart.length > 0 || selectedOrder.items.length === 0 || !savedPayment.payments}
                   className="btn btn-success w-full"
                   style={{ justifyContent: 'center', fontWeight: 700 }}
                 >
@@ -1434,55 +1358,13 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', marginBottom: '1rem' }}>
-              {(['CASH', 'TRANSFER'] as const).map((method) => (
-                <button
-                  key={method}
-                  type="button"
-                  onClick={() => { setBayarLangsungMetode(method); setBayarLangsungError('') }}
-                  className={`btn ${bayarLangsungMetode === method ? 'btn-primary' : 'btn-ghost'}`}
-                  style={{ minHeight: '48px', justifyContent: 'center', padding: '0.5rem' }}
-                >
-                  {method === 'CASH' ? <Banknote size={16} /> : <CreditCard size={16} />}
-                  {method}
-                </button>
-              ))}
-            </div>
-
-            {bayarLangsungMetode === 'CASH' && (
-              <div style={{ marginBottom: '1rem' }}>
-                <label htmlFor="bayar-langsung-uang" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginBottom: '0.5rem' }}>
-                  Uang Diterima
-                </label>
-                <RupiahInput
-                  id="bayar-langsung-uang"
-                  placeholder="Masukkan jumlah uang"
-                  value={bayarLangsungUang}
-                  onValueChange={setBayarLangsungUang}
-                  className="form-input"
-                  ariaLabel="Uang diterima"
-                  style={{ fontSize: '1.25rem', padding: '0.75rem', width: '100%', fontWeight: 700, minHeight: '48px' }}
-                />
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-                  {bayarLangsungQuickAmounts.map((amount) => (
-                    <button
-                      key={amount}
-                      type="button"
-                      onClick={() => setBayarLangsungUang(amount)}
-                      className={`btn btn-sm ${bayarLangsungUang === amount ? 'btn-primary' : 'btn-ghost'}`}
-                      style={{ minHeight: '40px', fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
-                    >
-                      {amount === bayarLangsungTotal ? 'Uang Pas' : `Rp ${amount.toLocaleString('id-ID')}`}
-                    </button>
-                  ))}
-                </div>
-                {bayarLangsungKembalian && (
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: bayarLangsungKembalian.isValid ? 'var(--color-success)' : 'var(--color-danger)', marginTop: '0.75rem', textAlign: 'center' }}>
-                    {bayarLangsungKembalian.message}
-                  </div>
-                )}
-              </div>
-            )}
+            <PaymentFields
+              form={directPayment}
+              total={bayarLangsungTotal}
+              disabled={paying}
+              idPrefix="bayar-langsung-payment"
+              allowSplit={isPinangRanti}
+            />
 
             {bayarLangsungError && (
               <div className="alert alert-error" role="alert" style={{ marginBottom: '1rem', fontSize: '0.85rem' }}>
@@ -1497,7 +1379,7 @@ export default function TransaksiClient({ session, menus: initialMenus, initialA
               <button
                 type="button"
                 onClick={handleBayarLangsung}
-                disabled={paying || (bayarLangsungMetode === 'CASH' && (!bayarLangsungKembalian || !bayarLangsungKembalian.isValid))}
+                disabled={paying || !directPayment.payments}
                 className="btn btn-success"
                 style={{ minHeight: '48px', justifyContent: 'center', fontWeight: 800 }}
               >

@@ -8,8 +8,8 @@ Dokumen ini untuk memastikan APK **Pinang Ranti** terpasang dan semua fungsi ber
 |---|---|
 | Nama aplikasi | Pinang Ranti |
 | Package | `id.kasirbojongkulur.kasir` |
-| Versi | 1.5.6 (versionCode 15) |
-| Server | `https://kasir-bojongkulur.vercel.app` |
+| Versi | 1.6.1 (versionCode 20) |
+| Server | `https://kasir-pinang-ranti.vrtx-lab.workers.dev` |
 | Printer | Bluetooth SPP, LAN, dan USB |
 
 Catatan: aplikasi ini adalah build kasir untuk outlet Pinang Ranti.
@@ -43,8 +43,9 @@ Centang satu per satu. Kalau ada yang gagal, catat langkah nomornya.
 5. **Connect printer** — status berubah menjadi terhubung.
 6. **Cetak Struk Uji** — kertas keluar, teks terbaca, tidak terpotong.
 7. **Tes Cetak SPP** — berhasil tanpa error di layar.
-8. **Transaksi baru** — pilih menu, simpan, bayar (Cash/QRIS/Transfer).
-9. **Struk transaksi** — tercetak otomatis; cek header:
+8. **Transaksi baru** — pilih menu, simpan, bayar (Cash/Transfer).
+9. **Split pembayaran** — bayar order Rp 100.000 dengan `SPLIT`: porsi cash Rp 50.000 + transfer Rp 50.000; uang diterima Rp 50.000; struk mencantumkan `SPLIT` dan kembalian 0.
+10. **Struk transaksi** — tercetak otomatis; cek header:
    ```
    LOGO
    Seafood Vian Jaya 08
@@ -55,9 +56,9 @@ Centang satu per satu. Kalau ada yang gagal, catat langkah nomornya.
    TT : Seafoodvianjaya
    ```
    Lalu cek item, total, bayar, kembalian benar.
-10. **Riwayat** — buka transaksi tadi, coba "Cetak Ulang"; struk bertanda CETAK ULANG.
-11. **Laporan** — tutup shift, cetak laporan 80mm; semua baris muat dalam 48 kolom.
-12. **Refresh / buka ulang aplikasi** — sesi masih aktif, printer masih tersimpan.
+11. **Riwayat** — klik tombol **Cetak** pada transaksi split tadi; struk bertanda `CETAK ULANG` dan rincian `SPLIT CASH ... TRANSFER ...`.
+12. **Laporan** — tutup shift, cetak laporan 80mm; semua baris muat dalam 48 kolom.
+13. **Refresh / buka ulang aplikasi** — sesi masih aktif, printer masih tersimpan.
 
 ## Troubleshooting
 
@@ -73,5 +74,5 @@ Centang satu per satu. Kalau ada yang gagal, catat langkah nomornya.
 ## Catatan
 
 - Cetak lewat browser (`window.print` / `window.open`) sengaja diblokir di APK.
-- Perubahan teks/UI di server langsung berlaku setelah refresh; perubahan kode web butuh deploy Vercel.
+- Perubahan teks/UI di server langsung berlaku setelah refresh; perubahan kode web butuh deploy worker Cloudflare.
 - Pembuktian akhir tetap di kertas: test otomatis hanya memastikan encoding dan isi struk benar.

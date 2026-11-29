@@ -11,6 +11,31 @@ export const MAX_CHECKOUT_TOTAL = 1_000_000_000
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 
 export type MetodePembayaranInput = 'CASH' | 'TRANSFER'
+export type RingkasanMetodePembayaran = MetodePembayaranInput | 'SPLIT'
+
+export interface PembayaranInput {
+  metode: MetodePembayaranInput
+  jumlah: number
+  uangDiterima?: number
+}
+
+export interface PembayaranResolved {
+  metode: MetodePembayaranInput
+  jumlah: number
+  uangDiterima?: number
+  kembalian?: number
+}
+
+export interface PembayaranResult {
+  ok: true
+  payments: PembayaranResolved[]
+  metodePembayaran: RingkasanMetodePembayaran
+  cash: CashPaymentMeta | null
+}
+
+type PembayaranParseResult =
+  | { ok: true; payments: PembayaranInput[] }
+  | { ok: false; message: string }
 
 export interface CheckoutItemInput {
   menuId: string
@@ -44,8 +69,150 @@ type CashResult =
   | { ok: true; meta: CashPaymentMeta }
   | { ok: false; message: string }
 
+export const MAX_PAYMENT_METHODS = 2
+
 export function parseMetodePembayaran(value: unknown): MetodePembayaranInput | null {
   return value === 'CASH' || value === 'TRANSFER' ? value : null
+}
+
+export function parsePembayaranInput(value: unknown): PembayaranParseResult {
+  if (!Array.isArray(value) || value.length === 0) {
+    return { ok: false, message: 'Pembayaran wajib diisi.' }
+  }
+  if (value.length > MAX_PAYMENT_METHODS) {
+    return { ok: false, message: `Maksimal ${MAX_PAYMENT_METHODS} metode pembayaran per transaksi.` }
+  }
+
+  const seen = new Set<MetodePembayaranInput>()
+  const payments: PembayaranInput[] = []
+
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, message: 'Data pembayaran tidak valid.' }
+    }
+    const item = raw as Record<string, unknown>
+    const metode = parseMetodePembayaran(item.metode)
+    if (!metode) {
+      return { ok: false, message: 'Metode pembayaran tidak valid.' }
+    }
+    if (seen.has(metode)) {
+      return { ok: false, message: 'Metode pembayaran tidak boleh dobel.' }
+    }
+    seen.add(metode)
+
+    if (!isRupiahAmount(item.jumlah) || item.jumlah < 1) {
+      return { ok: false, message: 'Nominal pembayaran tidak valid.' }
+    }
+
+    let uangDiterima: number | undefined
+    if (metode === 'CASH') {
+      if (!isRupiahAmount(item.uangDiterima)) {
+        return { ok: false, message: 'Uang diterima wajib diisi dengan angka bulat.' }
+      }
+      uangDiterima = item.uangDiterima
+    }
+
+    payments.push({ metode, jumlah: item.jumlah, uangDiterima })
+  }
+
+  return { ok: true, payments }
+}
+
+export function validatePembayaran(payments: PembayaranInput[], total: number): PembayaranResult | { ok: false; message: string } {
+  if (!Number.isInteger(total) || total < 1) {
+    return { ok: false, message: 'Total pembayaran tidak valid.' }
+  }
+  if (payments.length === 0) {
+    return { ok: false, message: 'Pembayaran wajib diisi.' }
+  }
+  if (payments.length > MAX_PAYMENT_METHODS) {
+    return { ok: false, message: `Maksimal ${MAX_PAYMENT_METHODS} metode pembayaran per transaksi.` }
+  }
+
+  const seen = new Set<MetodePembayaranInput>()
+  let jumlahTotal = 0
+  let cash: CashPaymentMeta | null = null
+  const resolved: PembayaranResolved[] = []
+
+  for (const payment of payments) {
+    if (seen.has(payment.metode)) {
+      return { ok: false, message: 'Metode pembayaran tidak boleh dobel.' }
+    }
+    seen.add(payment.metode)
+
+    if (!Number.isInteger(payment.jumlah) || payment.jumlah < 1) {
+      return { ok: false, message: 'Nominal pembayaran tidak valid.' }
+    }
+    jumlahTotal += payment.jumlah
+    if (jumlahTotal > total) {
+      return { ok: false, message: 'Total pembayaran melebihi total transaksi.' }
+    }
+
+    if (payment.metode === 'CASH') {
+      const result = validateCashPayment(payment.uangDiterima, payment.jumlah)
+      if (!result.ok) return result
+      cash = result.meta
+      resolved.push({
+        metode: payment.metode,
+        jumlah: payment.jumlah,
+        uangDiterima: result.meta.uangDiterima,
+        kembalian: result.meta.kembalian,
+      })
+      continue
+    }
+
+    resolved.push({ metode: payment.metode, jumlah: payment.jumlah })
+  }
+
+  if (jumlahTotal !== total) {
+    const selisih = total - jumlahTotal
+    return {
+      ok: false,
+      message: selisih > 0
+        ? `Pembayaran kurang Rp ${selisih.toLocaleString('id-ID')}.`
+        : `Pembayaran lebih Rp ${Math.abs(selisih).toLocaleString('id-ID')}.`,
+    }
+  }
+
+  return {
+    ok: true,
+    payments: resolved,
+    metodePembayaran: resolved.length === 1 ? resolved[0].metode : 'SPLIT',
+    cash,
+  }
+}
+
+export function buildLegacyPembayaran(
+  metode: MetodePembayaranInput,
+  uangDiterima: unknown,
+  total: number,
+): PembayaranResult | { ok: false; message: string } {
+  if (metode === 'CASH' && !isRupiahAmount(uangDiterima)) {
+    return { ok: false, message: 'Uang diterima wajib diisi dengan angka bulat.' }
+  }
+
+  return validatePembayaran([
+    {
+      metode,
+      jumlah: total,
+      uangDiterima: metode === 'CASH' ? (uangDiterima as number) : undefined,
+    },
+  ], total)
+}
+
+export function buildSplitPembayaran(
+  total: number,
+  cashJumlah: number,
+  uangDiterima: unknown,
+): PembayaranResult | { ok: false; message: string } {
+  if (!isRupiahAmount(uangDiterima)) {
+    return { ok: false, message: 'Uang diterima wajib diisi dengan angka bulat.' }
+  }
+
+  return validatePembayaran([
+    { metode: 'CASH', jumlah: cashJumlah, uangDiterima },
+    { metode: 'TRANSFER', jumlah: total - cashJumlah },
+  ], total)
 }
 
 export function isValidIdempotencyKey(value: unknown): value is string {

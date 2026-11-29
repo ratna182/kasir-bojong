@@ -8,6 +8,13 @@ import { centerText, fitScale, rightText, wrapText, type Scale } from './layout'
 
 export type ReceiptWidth = '58mm' | '80mm'
 
+export interface ReceiptPayment {
+  metode: string
+  jumlah: number
+  uangDiterima?: number | null
+  kembalian?: number | null
+}
+
 export interface ReceiptTransaction {
   id: string
   nomorMeja: string
@@ -22,6 +29,7 @@ export interface ReceiptTransaction {
     qty: number
     subtotal: number
   }>
+  pembayaran?: ReceiptPayment[]
 }
 
 export interface ReceiptData {
@@ -76,13 +84,16 @@ export function paymentLabel(method: string | null | undefined): string {
   if (method === 'CASH') return 'Cash'
   if (method === 'QRIS') return 'QRIS'
   if (method === 'TRANSFER') return 'Transfer'
+  if (method === 'SPLIT') return 'Split'
   return '-'
 }
 
 export function buildReceiptLines(receipt: ReceiptData, width: number): ReceiptLine[] {
   const lines: ReceiptLine[] = []
   const t = receipt.transaction
-  const isCash = t.metodePembayaran === 'CASH'
+  const payments = t.pembayaran ?? []
+  const hasPayments = payments.length > 0
+  const isCash = !hasPayments && t.metodePembayaran === 'CASH'
   const amountWidth = amountColumnWidth(receipt)
 
   const left = (text: string) => {
@@ -141,10 +152,34 @@ export function buildReceiptLines(receipt: ReceiptData, width: number): ReceiptL
   row('Sub Total', amountText(t.total, amountWidth))
   row('Total', amountText(t.total, amountWidth))
 
-  const paid = isCash ? receipt.uangDiterima ?? t.total : t.total
-  row(`Bayar (${paymentLabel(t.metodePembayaran)})`, amountText(paid, amountWidth))
-  if (isCash && receipt.kembalian !== undefined) {
-    row('Kembali', amountText(receipt.kembalian, amountWidth))
+  if (hasPayments) {
+    const cashPayment = payments.find((payment) => payment.metode === 'CASH')
+    const isSplit = payments.length > 1
+
+    if (isSplit) {
+      for (const payment of payments) {
+        row(paymentLabel(payment.metode), amountText(payment.jumlah, amountWidth))
+      }
+      if (cashPayment?.kembalian !== undefined && cashPayment.kembalian !== null && cashPayment.kembalian > 0) {
+        row('Kembali', amountText(cashPayment.kembalian, amountWidth))
+      }
+    } else {
+      const payment = payments[0]
+      if (payment.metode === 'CASH') {
+        const paid = payment.uangDiterima ?? payment.jumlah
+        const change = payment.kembalian ?? Math.max(0, paid - payment.jumlah)
+        row('Bayar (Cash)', amountText(paid, amountWidth))
+        row('Kembali', amountText(change, amountWidth))
+      } else {
+        row(`Bayar (${paymentLabel(payment.metode)})`, amountText(payment.jumlah, amountWidth))
+      }
+    }
+  } else {
+    const paid = isCash ? receipt.uangDiterima ?? t.total : t.total
+    row(`Bayar (${paymentLabel(t.metodePembayaran)})`, amountText(paid, amountWidth))
+    if (isCash && receipt.kembalian !== undefined) {
+      row('Kembali', amountText(receipt.kembalian, amountWidth))
+    }
   }
 
   separator()
@@ -158,11 +193,23 @@ export function buildReceiptLines(receipt: ReceiptData, width: number): ReceiptL
 
 function amountColumnWidth(receipt: ReceiptData): number {
   const t = receipt.transaction
-  const isCash = t.metodePembayaran === 'CASH'
+  const payments = t.pembayaran ?? []
+  const hasPayments = payments.length > 0
+  const isCash = !hasPayments && t.metodePembayaran === 'CASH'
   const values = [t.total]
 
-  if (isCash && receipt.uangDiterima !== undefined) values.push(receipt.uangDiterima)
-  if (isCash && receipt.kembalian !== undefined) values.push(receipt.kembalian)
+  if (hasPayments) {
+    for (const payment of payments) {
+      values.push(payment.jumlah)
+      if (payment.metode === 'CASH' && payment.uangDiterima !== undefined && payment.uangDiterima !== null) {
+        values.push(payment.uangDiterima)
+      }
+      if (payment.kembalian !== undefined && payment.kembalian !== null) values.push(payment.kembalian)
+    }
+  } else {
+    if (isCash && receipt.uangDiterima !== undefined) values.push(receipt.uangDiterima)
+    if (isCash && receipt.kembalian !== undefined) values.push(receipt.kembalian)
+  }
   for (const item of t.items) {
     values.push(item.hargaSatuan, item.subtotal)
     if (item.diskonSatuan) values.push(item.diskonSatuan)

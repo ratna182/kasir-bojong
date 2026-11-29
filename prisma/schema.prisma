@@ -116,16 +116,33 @@ model Transaksi {
   printedAt        DateTime?          @map("printed_at")
   idempotencyKey   String?            @map("idempotency_key")
 
-  warung  Warung          @relation(fields: [warungId], references: [id])
-  kasir   User?           @relation(fields: [kasirId], references: [id])
-  shift   KasirShift?     @relation(fields: [shiftId], references: [id])
-  items   TransaksiItem[]
+  warung    Warung               @relation(fields: [warungId], references: [id])
+  kasir     User?                @relation(fields: [kasirId], references: [id])
+  shift     KasirShift?          @relation(fields: [shiftId], references: [id])
+  items     TransaksiItem[]
+  pembayaran TransaksiPembayaran[]
 
   @@unique([warungId, idempotencyKey])
   @@index([warungId, nomorMeja, status])
   @@index([kasirId, createdAt])
   @@index([shiftId])
   @@map("transaksis")
+}
+
+model TransaksiPembayaran {
+  id           String             @id @default(uuid())
+  transaksiId  String             @map("transaksi_id")
+  metode       MetodePembayaran
+  jumlah       Int
+  uangDiterima Int?               @map("uang_diterima")
+  kembalian    Int?
+  createdAt    DateTime           @default(now()) @map("created_at")
+
+  transaksi Transaksi @relation(fields: [transaksiId], references: [id], onDelete: Cascade)
+
+  @@unique([transaksiId, metode])
+  @@index([transaksiId])
+  @@map("transaksi_pembayarans")
 }
 
 model TransaksiItem {
@@ -242,6 +259,7 @@ enum MetodePembayaran {
   CASH
   QRIS
   TRANSFER
+  SPLIT
 }
 
 enum StatusShift {

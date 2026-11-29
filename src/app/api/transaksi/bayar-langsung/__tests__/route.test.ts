@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server'
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    warung: { findUnique: vi.fn() },
     transaksi: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -92,11 +93,13 @@ function transactionMock(options: {
   const findUnique = vi.fn().mockResolvedValue(options.updateResult ?? { id: 'trx1', status: 'SELESAI', total: 50000, items: [] })
 
   const createMany = vi.fn().mockResolvedValue({ count: 1 })
+  const createPaymentMany = vi.fn().mockResolvedValue({ count: 1 })
 
   const tx = {
     kasirShift: { findFirst: vi.fn().mockResolvedValue(options.shift === undefined ? shift : options.shift) },
     menu: { findMany: vi.fn().mockResolvedValue([menu]) },
     transaksiItem: { createMany },
+    transaksiPembayaran: { createMany: createPaymentMany },
     transaksi: {
       findFirst,
       count: vi.fn().mockResolvedValue(options.completedInShift ?? 0),
@@ -107,7 +110,7 @@ function transactionMock(options: {
   }
 
   vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(tx as never))
-  return { tx, findFirst, create, updateMany, findUnique }
+  return { tx, findFirst, create, updateMany, findUnique, createPaymentMany }
 }
 
 describe('Bayar langsung API', () => {
@@ -117,6 +120,7 @@ describe('Bayar langsung API', () => {
     vi.mocked(requireRole).mockReturnValue(null)
     vi.mocked(requireKasirAccess).mockResolvedValue(null)
     vi.mocked(getKasirWarungId).mockResolvedValue('warung1')
+    vi.mocked(prisma.warung.findUnique).mockResolvedValue({ kode: 'PINANG-1' } as never)
   })
 
   it('creates a completed order and computes total on the server', async () => {
@@ -148,7 +152,13 @@ describe('Bayar langsung API', () => {
   })
 
   it('returns the same transaction when the idempotency key is retried', async () => {
-    const existing = { id: 'trx1', status: 'SELESAI', total: 50000, items: [] }
+    const existing = {
+      id: 'trx1',
+      status: 'SELESAI',
+      total: 50000,
+      items: [],
+      pembayaran: [{ metode: 'CASH', uangDiterima: 60000, kembalian: 10000 }],
+    }
     const { create, tx } = transactionMock({ existingByKey: existing })
 
     const response = await POST(makeRequest({
@@ -221,6 +231,9 @@ describe('Bayar langsung API', () => {
     expect(data.meta.cash.kembalian).toBe(0)
     expect(create).not.toHaveBeenCalled()
     expect(tx.transaksiItem.createMany).not.toHaveBeenCalled()
+    expect(tx.transaksiPembayaran.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ metode: 'CASH', jumlah: 25000, uangDiterima: 25000, kembalian: 0 })],
+    }))
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'SELESAI', total: 25000 }),
     }))
@@ -324,5 +337,53 @@ describe('Bayar langsung API', () => {
     expect(response.status).toBe(422)
     expect(data.message).toContain('Idempotency')
     expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('rejects split payment outside Pinang Ranti', async () => {
+    vi.mocked(prisma.warung.findUnique).mockResolvedValue({ kode: 'BOJONG' } as never)
+
+    const response = await POST(makeRequest({
+      nomorMeja: 'Meja 1',
+      idempotencyKey: key,
+      pembayaran: [
+        { metode: 'CASH', jumlah: 25000, uangDiterima: 30000 },
+        { metode: 'TRANSFER', jumlah: 25000 },
+      ],
+      items: [{ menuId: 'menu1', qty: 2 }],
+    }))
+    const data = await response.json()
+
+    expect(response.status).toBe(403)
+    expect(data.message).toBe('Split pembayaran hanya tersedia di Pinang Ranti.')
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('creates a split payment at Pinang Ranti', async () => {
+    const { create } = transactionMock()
+
+    const response = await POST(makeRequest({
+      nomorMeja: 'Meja 1',
+      idempotencyKey: key,
+      pembayaran: [
+        { metode: 'CASH', jumlah: 20000, uangDiterima: 25000 },
+        { metode: 'TRANSFER', jumlah: 30000 },
+      ],
+      items: [{ menuId: 'menu1', qty: 2 }],
+    }))
+    const data = await response.json()
+
+    expect(response.status).toBe(201)
+    expect(data.meta.cash.kembalian).toBe(5000)
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        metodePembayaran: 'SPLIT',
+        pembayaran: {
+          create: [
+            expect.objectContaining({ metode: 'CASH', jumlah: 20000, uangDiterima: 25000, kembalian: 5000 }),
+            expect.objectContaining({ metode: 'TRANSFER', jumlah: 30000 }),
+          ],
+        },
+      }),
+    }))
   })
 })

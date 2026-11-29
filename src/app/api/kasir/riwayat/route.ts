@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
         warung: { select: { nama: true, kode: true, alamat: true } },
         transaksis: {
           where: { status: 'SELESAI' },
-          include: { items: true },
+          include: { items: true, pembayaran: true },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -74,9 +74,17 @@ export async function GET(request: NextRequest) {
       let totalTransfer = 0
 
       for (const tx of shift.transaksis) {
-        if (tx.metodePembayaran === 'QRIS') totalQRIS += tx.total
-        else if (tx.metodePembayaran === 'TRANSFER') totalTransfer += tx.total
-        else totalCash += tx.total
+        if (tx.pembayaran.length > 0) {
+          for (const payment of tx.pembayaran) {
+            if (payment.metode === 'QRIS') totalQRIS += payment.jumlah
+            else if (payment.metode === 'TRANSFER') totalTransfer += payment.jumlah
+            else if (payment.metode === 'CASH') totalCash += payment.jumlah
+          }
+        } else if (tx.metodePembayaran !== 'SPLIT') {
+          if (tx.metodePembayaran === 'QRIS') totalQRIS += tx.total
+          else if (tx.metodePembayaran === 'TRANSFER') totalTransfer += tx.total
+          else totalCash += tx.total
+        }
 
         for (const item of tx.items) {
           grandTotalQty += item.qty
@@ -117,9 +125,14 @@ export async function GET(request: NextRequest) {
         detail: {
           rekap,
           transaksi: shift.transaksis.map((transaction) => ({
+            id: transaction.id,
             nomorMeja: transaction.nomorMeja,
             total: transaction.total,
-            metodePembayaran: transaction.metodePembayaran || 'CASH',
+            metodePembayaran: transaction.pembayaran.length > 1
+              ? 'SPLIT'
+              : transaction.pembayaran.length === 1
+                ? transaction.pembayaran[0].metode
+                : transaction.metodePembayaran || 'CASH',
             createdAt: transaction.createdAt.toISOString(),
           })),
           grandTotalQty,

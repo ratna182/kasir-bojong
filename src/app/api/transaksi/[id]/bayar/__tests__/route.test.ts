@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 
 vi.mock('@/lib/prisma', () => ({
-  prisma: { $transaction: vi.fn() },
+  prisma: { $transaction: vi.fn(), warung: { findUnique: vi.fn() } },
 }))
 
 vi.mock('@/lib/auth', () => ({
@@ -41,6 +41,7 @@ describe('Bayar order API', () => {
     vi.mocked(requireRole).mockReturnValue(null)
     vi.mocked(requireKasirAccess).mockResolvedValue(null)
     vi.mocked(getKasirWarungId).mockResolvedValue('warung1')
+    vi.mocked(prisma.warung.findUnique).mockResolvedValue({ kode: 'PINANG-1' } as never)
   })
 
   it('finalizes open order before receipt is rendered', async () => {
@@ -54,11 +55,12 @@ describe('Bayar order API', () => {
         updateMany,
         findUnique: vi.fn().mockResolvedValue({ id: 'trx1', status: 'SELESAI', metodePembayaran: 'CASH', total: 25000, items: [{ id: 'item1' }] }),
       },
+      transaksiPembayaran: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     } as never))
 
     const request = new NextRequest('http://localhost/api/transaksi/trx1/bayar', {
       method: 'POST',
-      body: JSON.stringify({ metodePembayaran: 'CASH' }),
+      body: JSON.stringify({ metodePembayaran: 'CASH', uangDiterima: 25000 }),
     })
 
     const response = await POST(request, { params: Promise.resolve({ id: 'trx1' }) })
@@ -82,11 +84,12 @@ describe('Bayar order API', () => {
         count: vi.fn().mockResolvedValue(0),
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
+      transaksiPembayaran: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     } as never))
 
     const request = new NextRequest('http://localhost/api/transaksi/trx1/bayar', {
       method: 'POST',
-      body: JSON.stringify({ metodePembayaran: 'CASH' }),
+      body: JSON.stringify({ metodePembayaran: 'CASH', uangDiterima: 25000 }),
     })
 
     const response = await POST(request, { params: Promise.resolve({ id: 'trx1' }) })
@@ -107,5 +110,68 @@ describe('Bayar order API', () => {
 
     expect(response.status).toBe(422)
     expect(data.message).toContain('Metode')
+  })
+
+  it('rejects split payment outside Pinang Ranti', async () => {
+    vi.mocked(prisma.warung.findUnique).mockResolvedValue({ kode: 'BOJONG' } as never)
+    const request = new NextRequest('http://localhost/api/transaksi/trx1/bayar', {
+      method: 'POST',
+      body: JSON.stringify({
+        pembayaran: [
+          { metode: 'CASH', jumlah: 10000, uangDiterima: 20000 },
+          { metode: 'TRANSFER', jumlah: 15000 },
+        ],
+      }),
+    })
+
+    const response = await POST(request, { params: Promise.resolve({ id: 'trx1' }) })
+    const data = await response.json()
+
+    expect(response.status).toBe(403)
+    expect(data.message).toBe('Split pembayaran hanya tersedia di Pinang Ranti.')
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('pays an open order with split at Pinang Ranti', async () => {
+    const createPaymentMany = vi.fn().mockResolvedValue({ count: 2 })
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback({
+      kasirShift: { findFirst: vi.fn().mockResolvedValue({ id: 'shift1', dibukaPada: new Date() }) },
+      transaksi: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'trx1', total: 25000, items: [{ id: 'item1' }] }),
+        count: vi.fn().mockResolvedValue(0),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'trx1',
+          status: 'SELESAI',
+          metodePembayaran: 'SPLIT',
+          total: 25000,
+          items: [{ id: 'item1' }],
+          pembayaran: [],
+        }),
+      },
+      transaksiPembayaran: { createMany: createPaymentMany },
+    } as never))
+    const request = new NextRequest('http://localhost/api/transaksi/trx1/bayar', {
+      method: 'POST',
+      body: JSON.stringify({
+        pembayaran: [
+          { metode: 'CASH', jumlah: 10000, uangDiterima: 20000 },
+          { metode: 'TRANSFER', jumlah: 15000 },
+        ],
+      }),
+    })
+
+    const response = await POST(request, { params: Promise.resolve({ id: 'trx1' }) })
+    const data = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(data.data.metodePembayaran).toBe('SPLIT')
+    expect(data.meta.cash.kembalian).toBe(10000)
+    expect(createPaymentMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [
+        expect.objectContaining({ transaksiId: 'trx1', metode: 'CASH', jumlah: 10000, uangDiterima: 20000, kembalian: 10000 }),
+        expect.objectContaining({ transaksiId: 'trx1', metode: 'TRANSFER', jumlah: 15000 }),
+      ],
+    }))
   })
 })

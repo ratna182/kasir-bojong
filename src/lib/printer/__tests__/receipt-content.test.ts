@@ -153,6 +153,38 @@ describe('buildReceiptLines', () => {
     )
   })
 
+  it('prints each split method on its own row', () => {
+    const texts = textsOf(makeReceipt({
+      metodePembayaran: 'SPLIT',
+      pembayaran: [
+        { metode: 'CASH', jumlah: 50000, uangDiterima: 50000, kembalian: 0 },
+        { metode: 'TRANSFER', jumlah: 50000 },
+      ],
+    }))
+
+    expect(texts.some((line) => line.includes('Cash') && line.endsWith('Rp 50.000'))).toBe(true)
+    expect(texts.some((line) => line.includes('Transfer') && line.endsWith('Rp 50.000'))).toBe(true)
+    expect(texts.some((line) => line.startsWith('Bayar (Split)'))).toBe(false)
+  })
+
+  it('keeps the reprint marker on a split receipt', () => {
+    const texts = textsOf(
+      makeReceipt(
+        {
+          metodePembayaran: 'SPLIT',
+          pembayaran: [
+            { metode: 'CASH', jumlah: 50000, uangDiterima: 50000, kembalian: 0 },
+            { metode: 'TRANSFER', jumlah: 50000 },
+          ],
+        },
+        { reprint: true },
+      ),
+    )
+
+    expect(texts.some((line) => line.includes('CETAK ULANG STRUK RESMI'))).toBe(true)
+    expect(texts.some((line) => line.includes('Transfer') && line.endsWith('Rp 50.000'))).toBe(true)
+  })
+
   it('formats the date and time in WIB', () => {
     const texts = textsOf(makeReceipt())
     expect(texts.some((line) => line.trimStart().startsWith('2026-01-01'))).toBe(true)

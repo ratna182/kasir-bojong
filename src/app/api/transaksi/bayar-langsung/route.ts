@@ -6,24 +6,33 @@ import { apiRateLimiter } from '@/lib/rate-limiter'
 import { getOpenShift } from '@/lib/kasir-shift'
 import { getStoreDayRange } from '@/lib/time'
 import { VALID_TABLE_NAMES } from '@/lib/table-layout'
+import { DEFAULT_BRANCH_KODE } from '@/lib/branch-config'
 import {
+  buildLegacyPembayaran,
   DAILY_TRANSACTION_LIMIT,
   isValidIdempotencyKey,
   parseCheckoutItems,
   parseMetodePembayaran,
+  parsePembayaranInput,
   resolveCheckoutItems,
-  validateCashPayment,
+  validatePembayaran,
   type CashPaymentMeta,
   type CheckoutItemInput,
   type MetodePembayaranInput,
+  type PembayaranInput,
 } from '@/lib/transaksi-checkout'
 import { isRupiahAmount } from '@/lib/rupiah'
 
 const TRANSAKSI_INCLUDE = {
   items: { orderBy: { createdAt: 'asc' as const } },
+  pembayaran: true,
 } as const
 
 type CheckoutOrder = Prisma.TransaksiGetPayload<{ include: typeof TRANSAKSI_INCLUDE }>
+
+type PaymentRequest =
+  | { type: 'payments'; payments: PembayaranInput[] }
+  | { type: 'legacy'; metode: MetodePembayaranInput; uangDiterima: unknown }
 
 class CheckoutError extends Error {
   constructor(
@@ -46,17 +55,24 @@ async function findByIdempotencyKey(warungId: string, idempotencyKey: string) {
   })
 }
 
-function cashForExisting(
-  metodePembayaran: MetodePembayaranInput,
-  uangDiterima: unknown,
-  total: number,
-): CashPaymentMeta | null {
-  if (metodePembayaran !== 'CASH') return null
-  const cash = validateCashPayment(uangDiterima, total)
-  if (!cash.ok) {
-    throw new CheckoutError(422, cash.message)
+function cashFromPayments(payments: CheckoutOrder['pembayaran']): CashPaymentMeta | null {
+  const cash = payments.find((payment) => payment.metode === 'CASH')
+  if (!cash || cash.uangDiterima === null || cash.kembalian === null) return null
+
+  return {
+    uangDiterima: cash.uangDiterima,
+    kembalian: cash.kembalian,
+    message: cash.kembalian > 0
+      ? `Kembalian Rp ${cash.kembalian.toLocaleString('id-ID')}`
+      : 'Uang Pas',
   }
-  return cash.meta
+}
+
+function resolvePaymentRequest(request: PaymentRequest, total: number) {
+  if (request.type === 'payments') {
+    return validatePembayaran(request.payments, total)
+  }
+  return buildLegacyPembayaran(request.metode, request.uangDiterima, total)
 }
 
 async function executeCheckout(
@@ -65,8 +81,7 @@ async function executeCheckout(
   nomorMeja: string,
   orderId: string | null,
   items: CheckoutItemInput[],
-  metodePembayaran: MetodePembayaranInput,
-  uangDiterima: unknown,
+  paymentRequest: PaymentRequest,
   idempotencyKey: string,
 ) {
   return prisma.$transaction(async (tx) => {
@@ -81,7 +96,7 @@ async function executeCheckout(
       }
       return {
         transaksi: existingByKey,
-        cash: cashForExisting(metodePembayaran, uangDiterima, existingByKey.total),
+        cash: cashFromPayments(existingByKey.pembayaran),
         idempotent: true,
       }
     }
@@ -135,7 +150,17 @@ async function executeCheckout(
       throw new CheckoutError(422, 'Total pembayaran tidak valid.')
     }
 
-    const cash = cashForExisting(metodePembayaran, uangDiterima, total)
+    const paymentResult = resolvePaymentRequest(paymentRequest, total)
+    if (!paymentResult.ok) {
+      throw new CheckoutError(422, paymentResult.message)
+    }
+
+    const paymentRows = paymentResult.payments.map((payment) => ({
+      metode: payment.metode,
+      jumlah: payment.jumlah,
+      uangDiterima: payment.uangDiterima ?? null,
+      kembalian: payment.kembalian ?? null,
+    }))
     const printedAt = new Date()
 
     if (!existingOrder) {
@@ -146,17 +171,18 @@ async function executeCheckout(
           shiftId: shift.id,
           nomorMeja,
           status: 'SELESAI',
-          metodePembayaran,
+          metodePembayaran: paymentResult.metodePembayaran,
           total,
           tanggal: getStoreDayRange(shift.dibukaPada ?? new Date()).today,
           printedAt,
           idempotencyKey,
           items: { create: resolved.items },
+          pembayaran: { create: paymentRows },
         },
         include: TRANSAKSI_INCLUDE,
       })
 
-      return { transaksi, cash, idempotent: false }
+      return { transaksi, cash: paymentResult.cash, idempotent: false }
     }
 
     if (resolved.items.length > 0) {
@@ -169,7 +195,7 @@ async function executeCheckout(
       where: { id: existingOrder.id, warungId, shiftId: shift.id, status: 'OPEN' },
       data: {
         status: 'SELESAI',
-        metodePembayaran,
+        metodePembayaran: paymentResult.metodePembayaran,
         total,
         printedAt,
         idempotencyKey,
@@ -180,6 +206,10 @@ async function executeCheckout(
       throw new CheckoutError(409, 'Order ini baru saja dibayar oleh proses lain. Muat ulang halaman.')
     }
 
+    await tx.transaksiPembayaran.createMany({
+      data: paymentRows.map((payment) => ({ ...payment, transaksiId: existingOrder.id })),
+    })
+
     const transaksi = await tx.transaksi.findUnique({
       where: { id: existingOrder.id },
       include: TRANSAKSI_INCLUDE,
@@ -188,7 +218,7 @@ async function executeCheckout(
       throw new CheckoutError(500, 'Gagal memuat transaksi setelah pembayaran.')
     }
 
-    return { transaksi, cash, idempotent: false }
+    return { transaksi, cash: paymentResult.cash, idempotent: false }
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
 }
 
@@ -208,8 +238,7 @@ async function checkoutWithRetry(
 export async function POST(request: NextRequest) {
   let warungId: string | null = null
   let idempotencyKey: string | null = null
-  let metodePembayaran: MetodePembayaranInput | null = null
-  let uangDiterima: unknown
+  let paymentRequest: PaymentRequest | null = null
 
   try {
     const context = getAuthContext(request)
@@ -220,6 +249,8 @@ export async function POST(request: NextRequest) {
     if (!warungId) {
       return NextResponse.json({ success: false, message: 'Kasir tidak terdaftar di warung.' }, { status: 403 })
     }
+    const warung = await prisma.warung.findUnique({ where: { id: warungId }, select: { kode: true } })
+    const splitAllowed = warung?.kode === DEFAULT_BRANCH_KODE
 
     const rateLimitKey = `bayar-langsung:${warungId}:${context!.user.id}`
     const { allowed } = apiRateLimiter.check(rateLimitKey)
@@ -235,10 +266,28 @@ export async function POST(request: NextRequest) {
     const payload = body as Record<string, unknown>
     const nomorMeja = typeof payload.nomorMeja === 'string' ? payload.nomorMeja.trim() : ''
     idempotencyKey = typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey : null
-    metodePembayaran = parseMetodePembayaran(payload.metodePembayaran)
-    uangDiterima = payload.uangDiterima
     const orderId = typeof payload.orderId === 'string' && payload.orderId.trim() ? payload.orderId.trim() : null
     const items = parseCheckoutItems(payload.items, Boolean(orderId))
+
+    if (payload.pembayaran !== undefined) {
+      const parsed = parsePembayaranInput(payload.pembayaran)
+      if (!parsed.ok) {
+        return NextResponse.json({ success: false, message: parsed.message }, { status: 422 })
+      }
+      if (parsed.payments.length > 1 && !splitAllowed) {
+        return NextResponse.json({ success: false, message: 'Split pembayaran hanya tersedia di Pinang Ranti.' }, { status: 403 })
+      }
+      paymentRequest = { type: 'payments', payments: parsed.payments }
+    } else {
+      const metode = parseMetodePembayaran(payload.metodePembayaran)
+      if (!metode) {
+        return NextResponse.json({ success: false, message: 'Metode pembayaran tidak valid.' }, { status: 422 })
+      }
+      if (metode === 'CASH' && !isRupiahAmount(payload.uangDiterima)) {
+        return NextResponse.json({ success: false, message: 'Uang diterima wajib diisi dengan angka bulat.' }, { status: 422 })
+      }
+      paymentRequest = { type: 'legacy', metode, uangDiterima: payload.uangDiterima }
+    }
 
     if (!nomorMeja) {
       return NextResponse.json({ success: false, message: 'Nomor meja wajib diisi.' }, { status: 422 })
@@ -249,27 +298,21 @@ export async function POST(request: NextRequest) {
     if (!isValidIdempotencyKey(idempotencyKey)) {
       return NextResponse.json({ success: false, message: 'Idempotency key tidak valid.' }, { status: 422 })
     }
-    if (!metodePembayaran) {
-      return NextResponse.json({ success: false, message: 'Metode pembayaran tidak valid.' }, { status: 422 })
-    }
     if (!items.ok) {
       return NextResponse.json({ success: false, message: items.message }, { status: 422 })
     }
     if (payload.orderId !== undefined && payload.orderId !== null && !orderId) {
       return NextResponse.json({ success: false, message: 'Order tersimpan tidak valid.' }, { status: 422 })
     }
-    if (metodePembayaran === 'CASH' && !isRupiahAmount(uangDiterima)) {
-      return NextResponse.json({ success: false, message: 'Uang diterima wajib diisi dengan angka bulat.' }, { status: 422 })
-    }
 
+    const activePaymentRequest = paymentRequest
     const result = await checkoutWithRetry(
       warungId,
       context!.user.id,
       nomorMeja,
       orderId,
       items.items,
-      metodePembayaran,
-      uangDiterima,
+      activePaymentRequest,
       idempotencyKey,
     )
 
@@ -290,21 +333,11 @@ export async function POST(request: NextRequest) {
       if (warungId && idempotencyKey) {
         const existing = await findByIdempotencyKey(warungId, idempotencyKey)
         if (existing) {
-          try {
-            const cash = metodePembayaran
-              ? cashForExisting(metodePembayaran, uangDiterima, existing.total)
-              : null
-            return NextResponse.json({
-              success: true,
-              data: existing,
-              meta: { idempotent: true, cash },
-            })
-          } catch (cashError) {
-            if (cashError instanceof CheckoutError) {
-              return NextResponse.json({ success: false, message: cashError.message }, { status: cashError.status })
-            }
-            throw cashError
-          }
+          return NextResponse.json({
+            success: true,
+            data: existing,
+            meta: { idempotent: true, cash: cashFromPayments(existing.pembayaran) },
+          })
         }
       }
       return NextResponse.json({ success: false, message: 'Pembayaran ini sudah diproses. Muat ulang halaman.' }, { status: 409 })
