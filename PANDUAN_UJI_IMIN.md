@@ -8,7 +8,7 @@ Dokumen ini untuk memastikan APK **Pinang Ranti** terpasang dan semua fungsi ber
 |---|---|
 | Nama aplikasi | Pinang Ranti |
 | Package | `id.kasirbojongkulur.kasir` |
-| Versi | 1.6.2 (versionCode 21) |
+| Versi | 1.6.3 (versionCode 22) |
 | Server | `https://kasir-pinang-ranti.vrtx-lab.workers.dev` |
 | Printer | Bluetooth SPP, LAN, dan USB |
 
@@ -57,7 +57,7 @@ Centang satu per satu. Kalau ada yang gagal, catat langkah nomornya.
    ```
    Lalu cek item, total, bayar, kembalian benar.
 11. **Riwayat** — klik tombol **Cetak** pada transaksi split tadi; struk bertanda `CETAK ULANG` dan rincian `SPLIT CASH ... TRANSFER ...`.
-12. **Cetak ulang di transaksi** — kartu `CETAK ULANG STRUK` dengan subjudul `Transaksi selesai pada shift berjalan` tampil tepat di bawah **Meja Aktif**; klik **Cetak Ulang** pada transaksi selesai; struk bertanda `CETAK ULANG`.
+12. **Cetak ulang di transaksi** — kartu ringkas `CETAK ULANG STRUK` dengan subjudul `Transaksi selesai pada shift berjalan` tampil tepat di bawah **Meja Aktif**; klik **Lihat Daftar (n)**, jendela mengambang berisi transaksi selesai muncul; klik **Cetak Ulang** pada transaksi; jendela menutup dan struk bertanda `CETAK ULANG`.
 13. **Laporan** — tutup shift, cetak laporan 80mm; semua baris muat dalam 48 kolom.
 14. **Refresh / buka ulang aplikasi** — sesi masih aktif, printer masih tersimpan.
 
@@ -66,7 +66,7 @@ Centang satu per satu. Kalau ada yang gagal, catat langkah nomornya.
 | Gejala | Penyebab umum | Tindakan |
 |---|---|---|
 | `Bridge: tidak tersedia` | Dibuka di browser, bukan APK | Jalankan dari aplikasi APK |
-| Tombol iMin tidak muncul | `window.IMinPrinter` tidak ada | Pastikan memakai APK terbaru (1.6.2) |
+| Tombol iMin tidak muncul | `window.IMinPrinter` tidak ada | Pastikan memakai APK terbaru (1.6.3) |
 | Printer tidak terhubung | Printer belum pairing / dipakai app lain | Putuskan koneksi Bluetooth lain, ulangi Connect |
 | Kertas kosong | Lebar/encoding tidak cocok | Coba 58mm/80mm di Setup Printer |
 | Struk terpotong | Lebar melebihi kertas | Gunakan 80mm untuk printer built-in |
