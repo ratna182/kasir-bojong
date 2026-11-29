@@ -17,8 +17,7 @@ function getPrismaClient(): PrismaClient {
   if (typeof WebSocket === 'undefined') {
     neonConfig.webSocketConstructor = ws
   }
-  // Gunakan HTTP fetch untuk query tunggal agar tidak menggantung di Cloudflare Workers
-  neonConfig.poolQueryViaFetch = true
+  neonConfig.poolQueryViaFetch = false
 
   const adapter = new PrismaNeon({ connectionString }, { schema: DB_SCHEMA })
 
